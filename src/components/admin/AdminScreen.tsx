@@ -805,6 +805,12 @@ export const AdminScreen: React.FC = () => {
                 onChange={(e) => setOrgForm({ ...orgForm, sector: e.target.value as BusinessSector })}
                 className="w-full px-3 py-2 bg-slate-950 border border-slate-700 rounded-lg text-xs text-white disabled:opacity-60"
               >
+                <option value="Alimentation">Alimentation</option>
+                <option value="Boissons">Boissons</option>
+                <option value="Boutique/Vêtements">Boutique/Vêtements</option>
+                <option value="Pharmacie">Pharmacie</option>
+                <option value="Quincaillerie">Quincaillerie</option>
+                <option value="Autre">Autre</option>
                 <option value="Commerce Général & Supérette">Commerce Général & Supérette</option>
                 <option value="Mode & Prêt-à-porter">Mode & Prêt-à-porter</option>
                 <option value="Quincaillerie & Brico">Quincaillerie & Brico</option>
@@ -901,6 +907,7 @@ export const AdminScreen: React.FC = () => {
                   }
                   className="w-full px-3 py-2 bg-slate-950 border border-slate-700 rounded-lg text-xs font-mono text-white disabled:opacity-60"
                 >
+                  <option value="XAF">FCFA (XAF)</option>
                   <option value="XOF">FCFA (XOF)</option>
                   <option value="EUR">EUR (€)</option>
                   <option value="USD">USD ($)</option>

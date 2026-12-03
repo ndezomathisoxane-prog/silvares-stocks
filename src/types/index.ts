@@ -1,8 +1,14 @@
-export type CurrencyCode = 'XOF' | 'EUR' | 'USD' | 'GNF';
+export type CurrencyCode = 'XAF' | 'XOF' | 'EUR' | 'USD' | 'GNF';
 
 export type UserRole = 'DIRECTRICE' | 'GERANT' | 'VENDEUR' | 'COMPTABLE';
 
 export type BusinessSector =
+  | 'Alimentation'
+  | 'Boissons'
+  | 'Boutique/Vêtements'
+  | 'Pharmacie'
+  | 'Quincaillerie'
+  | 'Autre'
   | 'Commerce Général & Supérette'
   | 'Mode & Prêt-à-porter'
   | 'Quincaillerie & Brico'

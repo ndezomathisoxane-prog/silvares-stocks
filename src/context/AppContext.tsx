@@ -37,6 +37,8 @@ import {
   INITIAL_SUPPLIERS,
   INITIAL_USERS,
 } from '../data/initialData';
+import { useAuth } from './AuthContext';
+import { AuthRole } from '../services/authService';
 
 export type MainTab = 'menu' | 'pos' | 'stock' | 'purchases' | 'analytics' | 'sales_reps' | 'expenses' | 'admin';
 export type AdminSubTab = 'profile' | 'users' | 'organization' | 'boutiques' | 'login_config';
@@ -214,6 +216,8 @@ const AppContext = createContext<AppContextType | null>(null);
 const STORAGE_KEY_PREFIX = 'silvares_stocks_v1_';
 
 export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  const auth = useAuth();
+
   // Navigation & session
   const [activeTab, setActiveTabState] = useState<MainTab>('menu');
   const [adminSubTab, setAdminSubTab] = useState<AdminSubTab>('profile');
@@ -237,7 +241,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const saved = localStorage.getItem(`${STORAGE_KEY_PREFIX}organization`);
     if (saved) {
       const parsed = JSON.parse(saved) as Organization;
-      return parsed.defaultCurrency || 'XOF';
+      return parsed.defaultCurrency || 'XAF';
     }
     return INITIAL_ORGANIZATION.defaultCurrency;
   });
@@ -261,12 +265,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return 'b1';
   });
 
-  const [isAuthenticated, setIsAuthenticated] = useState<boolean>(() => {
-    const savedAuth = localStorage.getItem(`${STORAGE_KEY_PREFIX}auth_user_id`);
-    return Boolean(savedAuth);
-  });
+  const [isAuthenticated, setIsAuthenticated] = useState<boolean>(() => auth.isAuthenticated);
 
   const [currentUserId, setCurrentUserId] = useState<string>(() => {
+    if (auth.user?.id) return auth.user.id;
     const savedAuth = localStorage.getItem(`${STORAGE_KEY_PREFIX}auth_user_id`);
     return savedAuth || 'u1';
   });
@@ -444,6 +446,190 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setAdminSubTab(sub);
     setActiveTabState('admin');
   };
+
+  // Sync authenticated AuthContext user & isolated organisation into AppContext
+  useEffect(() => {
+    if (!auth.isAuthenticated || !auth.user || !auth.organisation) {
+      setIsAuthenticated(false);
+      return;
+    }
+
+    const mapAuthRole = (role: AuthRole): UserRole => {
+      if (role === 'Administrateur') return 'DIRECTRICE';
+      if (role === 'Gérant') return 'GERANT';
+      return 'VENDEUR';
+    };
+
+    const mappedRole = mapAuthRole(auth.user.role);
+    const targetOrg = auth.organisation;
+    const targetUser = auth.user;
+
+    // Newly registered organization from Auth wizard
+    if (auth.lastRegistration && organization.id !== targetOrg.id) {
+      const reg = auth.lastRegistration;
+      const firstBoutiqueId = `b-${Date.now()}`;
+      const newOrg: Organization = {
+        id: targetOrg.id,
+        name: reg.organisation.nom,
+        tradeName: reg.organisation.nom,
+        sector: reg.organisation.secteur,
+        country: reg.organisation.pays,
+        city: reg.organisation.ville,
+        address: reg.organisation.ville,
+        phone: reg.organisation.telephone,
+        email: reg.admin.email,
+        taxId: 'EN COURS',
+        tradeRegister: 'EN COURS',
+        defaultCurrency: reg.organisation.devise,
+        defaultVatRate: 19.25,
+        receiptFooter: `Merci pour votre confiance · ${reg.organisation.nom}`,
+        allowNegativeStock: false,
+        loginSettings: {
+          allowEmailPassword: true,
+          allowPinLogin: true,
+          showQuickDemoProfiles: false,
+          requirePinForReturns: true,
+          welcomeTitle: reg.organisation.nom,
+          welcomeSubtitle: 'Portail unifié de caisse, gestion des stocks et pilotage multi-boutiques.',
+          sessionTimeoutMinutes: 480,
+        },
+        holdInvoiceSettings: DEFAULT_HOLD_INVOICE_SETTINGS,
+        createdAt: new Date().toISOString(),
+      };
+
+      const firstBoutique: Boutique = {
+        id: firstBoutiqueId,
+        name: `Boutique Principale ${reg.organisation.ville}`,
+        code: 'POS-01',
+        address: reg.organisation.ville,
+        city: reg.organisation.ville,
+        phone: reg.organisation.telephone,
+        managerName: reg.admin.nom,
+      };
+
+      const adminUser: User = {
+        id: targetUser.id,
+        name: reg.admin.nom,
+        email: reg.admin.email.toLowerCase(),
+        role: 'DIRECTRICE',
+        boutiqueId: 'all',
+        phone: reg.admin.telephone,
+        jobTitle: 'Administrateur',
+        password: reg.admin.password,
+        pinCode: '0000',
+        isActive: true,
+        lastLogin: new Date().toISOString(),
+      };
+
+      setOrganization(newOrg);
+      setCurrency(newOrg.defaultCurrency);
+      setBoutiques([firstBoutique]);
+      setUsers([adminUser]);
+      setSelectedBoutiqueId(firstBoutiqueId);
+      setCurrentUserId(adminUser.id);
+      setSales([]);
+      setExpenses([]);
+      setShiftClosures([]);
+      setTransferNotes([]);
+      setPurchaseOrders([]);
+      setHeldInvoices([]);
+      setIsAuthenticated(true);
+      setActiveTabState('menu');
+      return;
+    }
+
+    // Switching to another existing organization (data isolation per org)
+    if (organization.id !== targetOrg.id) {
+      const nextCurrency: CurrencyCode = targetOrg.devise || 'XAF';
+      const nextOrg: Organization = {
+        ...INITIAL_ORGANIZATION,
+        id: targetOrg.id,
+        name: targetOrg.nom,
+        tradeName: targetOrg.nom,
+        sector: targetOrg.secteur || 'Alimentation',
+        country: targetOrg.pays || 'Cameroun',
+        city: targetOrg.ville || 'Douala',
+        address: targetOrg.ville || 'Douala',
+        phone: targetOrg.telephone || '+237 6 90 12 34 56',
+        email: targetUser.email,
+        defaultCurrency: nextCurrency,
+      };
+      setOrganization(nextOrg);
+      setCurrency(nextCurrency);
+
+      if (targetOrg.id === 'org-silvares-01') {
+        setBoutiques(INITIAL_BOUTIQUES);
+        setUsers(INITIAL_USERS);
+        setSelectedBoutiqueId(INITIAL_BOUTIQUES[0].id);
+      } else {
+        const orgBoutiques: Boutique[] = [
+          {
+            id: `${targetOrg.id}-b1`,
+            name: `Boutique Principale ${targetOrg.ville || 'Douala'}`,
+            code: 'POS-01',
+            address: targetOrg.ville || 'Douala',
+            city: targetOrg.ville || 'Douala',
+            phone: targetOrg.telephone || '+237 6 90 12 34 56',
+            managerName: targetUser.nom,
+          },
+          {
+            id: `${targetOrg.id}-b2`,
+            name: 'Annexe Centre-Ville',
+            code: 'POS-02',
+            address: targetOrg.ville || 'Douala',
+            city: targetOrg.ville || 'Douala',
+            phone: targetOrg.telephone || '+237 6 90 12 34 56',
+            managerName: targetUser.nom,
+          },
+        ];
+        setBoutiques(orgBoutiques);
+        setSelectedBoutiqueId(mappedRole === 'DIRECTRICE' ? 'all' : orgBoutiques[0].id);
+        setUsers([
+          {
+            id: targetUser.id,
+            name: targetUser.nom,
+            email: targetUser.email,
+            role: mappedRole,
+            boutiqueId: mappedRole === 'DIRECTRICE' ? 'all' : orgBoutiques[0].id,
+            phone: targetUser.telephone,
+            jobTitle: auth.user.role,
+            isActive: true,
+            lastLogin: new Date().toISOString(),
+          },
+        ]);
+      }
+    } else {
+      // Same org: ensure authenticated user exists in users list
+      setUsers((prev) => {
+        const exists = prev.some((u) => u.id === targetUser.id);
+        if (exists) {
+          return prev.map((u) =>
+            u.id === targetUser.id
+              ? { ...u, name: targetUser.nom, email: targetUser.email, role: mappedRole }
+              : u
+          );
+        }
+        return [
+          ...prev,
+          {
+            id: targetUser.id,
+            name: targetUser.nom,
+            email: targetUser.email,
+            role: mappedRole,
+            boutiqueId: mappedRole === 'DIRECTRICE' ? 'all' : boutiques[0]?.id || 'b1',
+            phone: targetUser.telephone,
+            jobTitle: auth.user?.role,
+            isActive: true,
+            lastLogin: new Date().toISOString(),
+          },
+        ];
+      });
+    }
+
+    setCurrentUserId(targetUser.id);
+    setIsAuthenticated(true);
+    setActiveTabState('menu');
+  }, [auth.isAuthenticated, auth.user, auth.organisation, auth.lastRegistration]);
 
   // Organization operations
   const updateOrganization = (updated: Organization) => {
@@ -624,6 +810,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const logout = () => {
     setIsAuthenticated(false);
+    auth.logout();
   };
 
   // Boutique CRUD
@@ -700,6 +887,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         const gnf = amountInXOF * 14.5;
         return `${Math.round(gnf).toLocaleString('fr-FR')} GNF`;
       }
+      case 'XAF':
       case 'XOF':
       default:
         return `${rounded.toLocaleString('fr-FR')} FCFA`;

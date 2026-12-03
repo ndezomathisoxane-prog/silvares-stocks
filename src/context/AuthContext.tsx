@@ -1,0 +1,211 @@
+import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
+import { AUTH_STORAGE_KEYS, DEMO_MODE } from '../config/auth.config';
+import {
+  AuthOrganisation,
+  AuthUser,
+  forgotPasswordRequest,
+  loginRequest,
+  registerOrganizationRequest,
+  RegisterOrganizationPayload,
+} from '../services/authService';
+import { isValidJwtToken } from '../utils/authValidation';
+
+interface StoredSessionMeta {
+  user: AuthUser;
+  organisation: AuthOrganisation;
+}
+
+export interface AuthContextType {
+  token: string | null;
+  user: AuthUser | null;
+  organisation: AuthOrganisation | null;
+  isAuthenticated: boolean;
+  isLoading: boolean;
+  isDemoMode: boolean;
+  lastRegistration: RegisterOrganizationPayload | null;
+  login: (
+    email: string,
+    password: string,
+    rememberMe?: boolean
+  ) => Promise<{ ok: boolean; error?: string }>;
+  registerOrganization: (
+    payload: RegisterOrganizationPayload
+  ) => Promise<{ ok: boolean; error?: string }>;
+  forgotPassword: (email: string) => Promise<{ ok: boolean; message?: string; error?: string }>;
+  logout: () => void;
+}
+
+const AuthContext = createContext<AuthContextType | null>(null);
+
+function loadInitialSession(): { token: string | null; meta: StoredSessionMeta | null } {
+  const stores: Storage[] = [localStorage, sessionStorage];
+  for (const store of stores) {
+    try {
+      const savedToken = store.getItem(AUTH_STORAGE_KEYS.token);
+      const savedMetaRaw = store.getItem(AUTH_STORAGE_KEYS.session);
+      if (savedToken && savedMetaRaw && isValidJwtToken(savedToken)) {
+        const meta = JSON.parse(savedMetaRaw) as StoredSessionMeta;
+        if (meta?.user?.id && meta?.organisation?.id) {
+          return { token: savedToken, meta };
+        }
+      }
+      store.removeItem(AUTH_STORAGE_KEYS.token);
+      store.removeItem(AUTH_STORAGE_KEYS.session);
+    } catch {
+      store.removeItem(AUTH_STORAGE_KEYS.token);
+      store.removeItem(AUTH_STORAGE_KEYS.session);
+    }
+  }
+  return { token: null, meta: null };
+}
+
+function persistSession(
+  token: string,
+  meta: StoredSessionMeta,
+  rememberMe: boolean
+): void {
+  const target = rememberMe ? localStorage : sessionStorage;
+  const other = rememberMe ? sessionStorage : localStorage;
+
+  other.removeItem(AUTH_STORAGE_KEYS.token);
+  other.removeItem(AUTH_STORAGE_KEYS.session);
+
+  target.setItem(AUTH_STORAGE_KEYS.token, token);
+  target.setItem(AUTH_STORAGE_KEYS.session, JSON.stringify(meta));
+}
+
+function clearPersistedSession(): void {
+  localStorage.removeItem(AUTH_STORAGE_KEYS.token);
+  localStorage.removeItem(AUTH_STORAGE_KEYS.session);
+  sessionStorage.removeItem(AUTH_STORAGE_KEYS.token);
+  sessionStorage.removeItem(AUTH_STORAGE_KEYS.session);
+}
+
+export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  const initial = loadInitialSession();
+  const [token, setToken] = useState<string | null>(initial.token);
+  const [user, setUser] = useState<AuthUser | null>(initial.meta?.user || null);
+  const [organisation, setOrganisation] = useState<AuthOrganisation | null>(
+    initial.meta?.organisation || null
+  );
+  const [isLoading, setIsLoading] = useState<boolean>(false);
+  const [lastRegistration, setLastRegistration] = useState<RegisterOrganizationPayload | null>(null);
+
+  const isAuthenticated = Boolean(token && user && organisation && isValidJwtToken(token));
+
+  const logout = useCallback(() => {
+    clearPersistedSession();
+    setToken(null);
+    setUser(null);
+    setOrganisation(null);
+    setLastRegistration(null);
+  }, []);
+
+  // Re-verify JWT validity periodically so expired tokens cleanly lock the session
+  useEffect(() => {
+    if (!token) return;
+    if (!isValidJwtToken(token)) {
+      logout();
+    }
+  }, [token, logout]);
+
+  const login: AuthContextType['login'] = async (email, password, rememberMe = true) => {
+    setIsLoading(true);
+    try {
+      const response = await loginRequest({ email, password });
+      if (!isValidJwtToken(response.token)) {
+        return { ok: false, error: 'Jeton d’authentification invalide reçu du serveur.' };
+      }
+      persistSession(
+        response.token,
+        { user: response.user, organisation: response.organisation },
+        rememberMe
+      );
+      if (rememberMe) {
+        localStorage.setItem(AUTH_STORAGE_KEYS.rememberedEmail, email.trim());
+      } else {
+        localStorage.removeItem(AUTH_STORAGE_KEYS.rememberedEmail);
+      }
+      setLastRegistration(null);
+      setToken(response.token);
+      setUser(response.user);
+      setOrganisation(response.organisation);
+      return { ok: true };
+    } catch (err) {
+      const message =
+        err instanceof Error ? err.message : 'Erreur inattendue lors de la connexion.';
+      return { ok: false, error: message };
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  const registerOrganization: AuthContextType['registerOrganization'] = async (payload) => {
+    setIsLoading(true);
+    try {
+      const response = await registerOrganizationRequest(payload);
+      if (!isValidJwtToken(response.token)) {
+        return { ok: false, error: 'Jeton d’authentification invalide reçu du serveur.' };
+      }
+      persistSession(
+        response.token,
+        { user: response.user, organisation: response.organisation },
+        true
+      );
+      localStorage.setItem(AUTH_STORAGE_KEYS.rememberedEmail, payload.admin.email.trim());
+      setLastRegistration(payload);
+      setToken(response.token);
+      setUser(response.user);
+      setOrganisation(response.organisation);
+      return { ok: true };
+    } catch (err) {
+      const message =
+        err instanceof Error ? err.message : 'Erreur lors de la création de l’organisation.';
+      return { ok: false, error: message };
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  const forgotPassword: AuthContextType['forgotPassword'] = async (email) => {
+    setIsLoading(true);
+    try {
+      const res = await forgotPasswordRequest({ email });
+      return { ok: true, message: res.message };
+    } catch (err) {
+      const message =
+        err instanceof Error ? err.message : 'Erreur lors de l’envoi de la demande.';
+      return { ok: false, error: message };
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  return (
+    <AuthContext.Provider
+      value={{
+        token,
+        user,
+        organisation,
+        isAuthenticated,
+        isLoading,
+        isDemoMode: DEMO_MODE,
+        lastRegistration,
+        login,
+        registerOrganization,
+        forgotPassword,
+        logout,
+      }}
+    >
+      {children}
+    </AuthContext.Provider>
+  );
+};
+
+export const useAuth = (): AuthContextType => {
+  const ctx = useContext(AuthContext);
+  if (!ctx) {
+    throw new Error('useAuth doit être utilisé à l’intérieur de AuthProvider.');
+  }
+  return ctx;
+};

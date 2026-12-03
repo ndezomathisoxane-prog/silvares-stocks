@@ -316,7 +316,7 @@ export const Header: React.FC = () => {
                     className="w-full flex items-center justify-center gap-1.5 py-1.5 text-xs font-semibold text-amber-400 hover:bg-amber-950/30 rounded border border-amber-900/30 transition-colors"
                   >
                     <LogOut className="w-3.5 h-3.5" />
-                    <span>Déconnexion / Écran de connexion</span>
+                    <span>Se déconnecter</span>
                   </button>
                   {!isSeller && (
                     <button

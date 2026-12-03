@@ -4,6 +4,7 @@
  */
 
 import React from 'react';
+import { AuthProvider } from './context/AuthContext';
 import { AppProvider, useApp } from './context/AppContext';
 import { Header } from './components/Header';
 import { MenuScreen } from './components/menu/MenuScreen';
@@ -14,11 +15,10 @@ import { AnalyticsScreen } from './components/analytics/AnalyticsScreen';
 import { SalesRepsScreen } from './components/sales/SalesRepsScreen';
 import { ExpensesScreen } from './components/expenses/ExpensesScreen';
 import { AdminScreen } from './components/admin/AdminScreen';
-import { LoginScreen } from './components/auth/LoginScreen';
+import { ProtectedRoute } from './components/auth/ProtectedRoute';
 
 const MainContent: React.FC = () => {
   const {
-    isAuthenticated,
     organization,
     activeTab,
     boutiques,
@@ -26,10 +26,6 @@ const MainContent: React.FC = () => {
     selectedBoutiqueId,
     currentUser,
   } = useApp();
-
-  if (!isAuthenticated) {
-    return <LoginScreen />;
-  }
 
   const isSeller = currentUser.role === 'VENDEUR';
 
@@ -75,8 +71,12 @@ const MainContent: React.FC = () => {
 
 export default function App() {
   return (
-    <AppProvider>
-      <MainContent />
-    </AppProvider>
+    <AuthProvider>
+      <AppProvider>
+        <ProtectedRoute>
+          <MainContent />
+        </ProtectedRoute>
+      </AppProvider>
+    </AuthProvider>
   );
 }

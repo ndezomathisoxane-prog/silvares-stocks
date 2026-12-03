@@ -105,7 +105,7 @@ export const MenuScreen: React.FC = () => {
         <div className="flex items-center gap-2.5">
           <span className="text-xs text-slate-400">Devise :</span>
           <div className="flex items-center bg-slate-900 border border-slate-800 rounded-lg p-1">
-            {(['XOF', 'EUR', 'USD'] as CurrencyCode[]).map((cur) => (
+            {(['XAF', 'XOF', 'EUR', 'USD'] as CurrencyCode[]).map((cur) => (
               <button
                 key={cur}
                 type="button"
@@ -116,7 +116,7 @@ export const MenuScreen: React.FC = () => {
                     : 'text-slate-400 hover:text-white'
                 }`}
               >
-                {cur === 'XOF' ? 'FCFA' : cur}
+                {cur}
               </button>
             ))}
           </div>
