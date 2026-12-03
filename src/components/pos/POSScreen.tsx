@@ -42,6 +42,7 @@ import { RecentReceiptsPanel } from './RecentReceiptsPanel';
 
 export const POSScreen: React.FC = () => {
   const {
+    organization,
     products,
     boutiques,
     selectedBoutiqueId,
@@ -665,7 +666,8 @@ export const POSScreen: React.FC = () => {
               const currentStock = Math.max(0, physicalStock - reservedStock);
               const isLowStock = currentStock <= product.minThreshold && currentStock > 0;
               const isOutOfStock = currentStock <= 0;
-              const isButtonDisabled = isOutOfStock && !isReturnMode;
+              const isButtonDisabled =
+                isOutOfStock && !isReturnMode && !organization.allowNegativeStock;
 
               return (
                 <button
@@ -710,13 +712,19 @@ export const POSScreen: React.FC = () => {
                       <span
                         className={`text-[10px] font-mono px-1.5 py-0.5 rounded font-medium ${
                           isOutOfStock
-                            ? 'text-rose-400 bg-rose-950/40'
+                            ? organization.allowNegativeStock
+                              ? 'text-amber-300 bg-amber-950/40'
+                              : 'text-rose-400 bg-rose-950/40'
                             : isLowStock
                             ? 'text-amber-400 bg-amber-950/40'
                             : 'text-emerald-400 bg-emerald-950/40'
                         }`}
                       >
-                        {isOutOfStock ? '0 en stock' : `${currentStock} ${product.unit}`}
+                        {isOutOfStock
+                          ? organization.allowNegativeStock
+                            ? '0 (autorisé)'
+                            : '0 en stock'
+                          : `${currentStock} ${product.unit}`}
                       </span>
                       {reservedStock > 0 && (
                         <div className="text-[9px] font-mono text-amber-400 mt-0.5 tabular-nums">

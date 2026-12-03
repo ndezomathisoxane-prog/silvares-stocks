@@ -77,102 +77,21 @@ interface DemoDirectory {
 }
 
 const SEED_DEMO_DIRECTORY: DemoDirectory = {
-  organisations: [
-    {
-      id: 'org-demo-cm',
-      nom: 'Distribution Cameroun SARL',
-      secteur: 'Alimentation',
-      pays: 'Cameroun',
-      ville: 'Douala',
-      telephone: '+237 6 90 12 34 56',
-      devise: 'XAF',
-    },
-    {
-      id: 'org-silvares-01',
-      nom: 'Silvares Distribution SARL',
-      secteur: 'Commerce Général & Supérette',
-      pays: 'Sénégal',
-      ville: 'Dakar',
-      telephone: '+221 33 821 45 90',
-      devise: 'XOF',
-    },
-  ],
-  accounts: [
-    {
-      id: 'u-demo-admin',
-      nom: 'Jean-Paul Mbarga',
-      email: 'admin@demo.cm',
-      username: 'admin.mbarga',
-      password: 'Demo1234',
-      role: 'Administrateur',
-      isActive: true,
-      organisationId: 'org-demo-cm',
-      telephone: '+237 6 99 00 11 22',
-    },
-    {
-      id: 'u-demo-gerant',
-      nom: 'Nadège Fotso',
-      email: 'gerant@demo.cm',
-      username: 'gerant.fotso',
-      password: 'Demo1234',
-      role: 'Gérant',
-      isActive: true,
-      organisationId: 'org-demo-cm',
-      telephone: '+237 6 77 22 33 44',
-    },
-    {
-      id: 'u-demo-vendeur',
-      nom: 'Samuel Nkono',
-      email: 'vendeur@demo.cm',
-      username: 'vendeur.nkono',
-      password: 'Demo1234',
-      role: 'Vendeur',
-      isActive: true,
-      organisationId: 'org-demo-cm',
-      telephone: '+237 6 55 44 55 66',
-    },
-    {
-      id: 'u-demo-suspendu',
-      nom: 'Compte Suspendu',
-      email: 'suspendu@demo.cm',
-      username: 'suspendu',
-      password: 'Demo1234',
-      role: 'Vendeur',
-      isActive: false,
-      organisationId: 'org-demo-cm',
-    },
-    {
-      id: 'u1',
-      nom: 'Aïda Silvares',
-      email: 'aida.silvares@silvares-stocks.com',
-      username: 'aida.silvares',
-      password: 'admin',
-      role: 'Administrateur',
-      isActive: true,
-      organisationId: 'org-silvares-01',
-    },
-    {
-      id: 'u2',
-      nom: 'Mamadou Diop',
-      email: 'm.diop@silvares-stocks.com',
-      username: 'm.diop',
-      password: 'admin',
-      role: 'Gérant',
-      isActive: true,
-      organisationId: 'org-silvares-01',
-    },
-    {
-      id: 'u3',
-      nom: 'Fatou Ndiaye',
-      email: 'f.ndiaye@silvares-stocks.com',
-      username: 'f.ndiaye',
-      password: 'admin',
-      role: 'Vendeur',
-      isActive: true,
-      organisationId: 'org-silvares-01',
-    },
-  ],
+  organisations: [],
+  accounts: [],
 };
+
+const LEGACY_DEFAULT_ACCOUNT_IDS = new Set([
+  'u-demo-admin',
+  'u-demo-gerant',
+  'u-demo-vendeur',
+  'u-demo-suspendu',
+  'u1',
+  'u2',
+  'u3',
+  'u4',
+  'u5',
+]);
 
 function encodeBase64Url(value: string): string {
   const bytes = new TextEncoder().encode(value);
@@ -207,11 +126,28 @@ function getDemoDirectory(): DemoDirectory {
     const raw = localStorage.getItem(AUTH_STORAGE_KEYS.demoDirectory);
     if (!raw) {
       localStorage.setItem(AUTH_STORAGE_KEYS.demoDirectory, JSON.stringify(SEED_DEMO_DIRECTORY));
-      return SEED_DEMO_DIRECTORY;
+      return { organisations: [], accounts: [] };
     }
-    return JSON.parse(raw) as DemoDirectory;
+    const parsed = JSON.parse(raw) as DemoDirectory;
+    const cleanedAccounts = (parsed.accounts || []).filter(
+      (a) => !LEGACY_DEFAULT_ACCOUNT_IDS.has(a.id)
+    );
+    const cleanedOrgs = (parsed.organisations || []).filter(
+      (o) => o.id !== 'org-demo-cm' && o.id !== 'org-silvares-01'
+    );
+    const cleaned: DemoDirectory = {
+      organisations: cleanedOrgs,
+      accounts: cleanedAccounts,
+    };
+    if (
+      cleanedAccounts.length !== (parsed.accounts || []).length ||
+      cleanedOrgs.length !== (parsed.organisations || []).length
+    ) {
+      localStorage.setItem(AUTH_STORAGE_KEYS.demoDirectory, JSON.stringify(cleaned));
+    }
+    return cleaned;
   } catch {
-    return SEED_DEMO_DIRECTORY;
+    return { organisations: [], accounts: [] };
   }
 }
 
@@ -221,6 +157,60 @@ function saveDemoDirectory(dir: DemoDirectory): void {
   } catch {
     // Ignore storage quota errors in demo mode
   }
+}
+
+function mapAppRoleToAuthRole(role: 'DIRECTRICE' | 'GERANT' | 'VENDEUR' | 'COMPTABLE'): AuthRole {
+  if (role === 'DIRECTRICE') return 'Administrateur';
+  if (role === 'GERANT') return 'Gérant';
+  return 'Vendeur';
+}
+
+export function syncUserInDemoDirectory(
+  organisation: AuthOrganisation,
+  user: {
+    id: string;
+    name: string;
+    email: string;
+    password?: string;
+    role: 'DIRECTRICE' | 'GERANT' | 'VENDEUR' | 'COMPTABLE';
+    isActive: boolean;
+    phone?: string;
+  }
+): void {
+  if (!DEMO_MODE) return;
+  const dir = getDemoDirectory();
+  if (!dir.organisations.some((o) => o.id === organisation.id)) {
+    dir.organisations.push(organisation);
+  }
+  const normalizedEmail = user.email.trim().toLowerCase();
+  const existingIdx = dir.accounts.findIndex(
+    (a) => a.id === user.id || a.email.toLowerCase() === normalizedEmail
+  );
+  const existing = existingIdx >= 0 ? dir.accounts[existingIdx] : undefined;
+  const record: DemoAccountRecord = {
+    id: user.id,
+    nom: user.name.trim(),
+    email: normalizedEmail,
+    username: normalizedEmail.split('@')[0],
+    password: user.password || existing?.password || '',
+    role: mapAppRoleToAuthRole(user.role),
+    isActive: user.isActive,
+    organisationId: organisation.id,
+    telephone: user.phone,
+  };
+  if (existingIdx >= 0) {
+    dir.accounts[existingIdx] = record;
+  } else {
+    dir.accounts.push(record);
+  }
+  saveDemoDirectory(dir);
+}
+
+export function removeUserFromDemoDirectory(userId: string): void {
+  if (!DEMO_MODE) return;
+  const dir = getDemoDirectory();
+  dir.accounts = dir.accounts.filter((a) => a.id !== userId);
+  saveDemoDirectory(dir);
 }
 
 function delay(ms: number): Promise<void> {

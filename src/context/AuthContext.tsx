@@ -37,6 +37,18 @@ export interface AuthContextType {
 
 const AuthContext = createContext<AuthContextType | null>(null);
 
+const LEGACY_DEMO_USER_IDS = new Set([
+  'u-demo-admin',
+  'u-demo-gerant',
+  'u-demo-vendeur',
+  'u-demo-suspendu',
+  'u1',
+  'u2',
+  'u3',
+  'u4',
+  'u5',
+]);
+
 function loadInitialSession(): { token: string | null; meta: StoredSessionMeta | null } {
   const stores: Storage[] = [localStorage, sessionStorage];
   for (const store of stores) {
@@ -45,7 +57,11 @@ function loadInitialSession(): { token: string | null; meta: StoredSessionMeta |
       const savedMetaRaw = store.getItem(AUTH_STORAGE_KEYS.session);
       if (savedToken && savedMetaRaw && isValidJwtToken(savedToken)) {
         const meta = JSON.parse(savedMetaRaw) as StoredSessionMeta;
-        if (meta?.user?.id && meta?.organisation?.id) {
+        if (
+          meta?.user?.id &&
+          meta?.organisation?.id &&
+          !(DEMO_MODE && LEGACY_DEMO_USER_IDS.has(meta.user.id))
+        ) {
           return { token: savedToken, meta };
         }
       }

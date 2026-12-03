@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { AuthProvider } from './context/AuthContext';
 import { AppProvider, useApp } from './context/AppContext';
 import { Header } from './components/Header';
@@ -16,6 +16,8 @@ import { SalesRepsScreen } from './components/sales/SalesRepsScreen';
 import { ExpensesScreen } from './components/expenses/ExpensesScreen';
 import { AdminScreen } from './components/admin/AdminScreen';
 import { ProtectedRoute } from './components/auth/ProtectedRoute';
+import { LegalTab, PrivacyPolicyModal } from './components/legal/PrivacyPolicyModal';
+import { applyBrandThemeToDocument, useBrandConfig } from './config/brand.config';
 
 const MainContent: React.FC = () => {
   const {
@@ -26,6 +28,12 @@ const MainContent: React.FC = () => {
     selectedBoutiqueId,
     currentUser,
   } = useApp();
+  const activeBrand = useBrandConfig();
+  const [legalModalTab, setLegalModalTab] = useState<LegalTab | null>(null);
+
+  useEffect(() => {
+    document.title = `${activeBrand.appName} — ${organization.tradeName}`;
+  }, [activeBrand.appName, organization.tradeName]);
 
   const isSeller = currentUser.role === 'VENDEUR';
 
@@ -47,29 +55,59 @@ const MainContent: React.FC = () => {
         {!isSeller && activeTab === 'admin' && <AdminScreen />}
       </main>
 
-      {/* Clean quiet footer */}
+      {/* Clean quiet footer with Privacy & Terms links */}
       <footer className="border-t border-slate-900 bg-slate-950 text-slate-500 text-xs py-4 px-4 sm:px-6 lg:px-8">
         <div className="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <span className="font-semibold text-slate-400">{organization.tradeName}</span>
             <span>·</span>
             <span>{organization.name}</span>
             <span>·</span>
             <span className="text-emerald-400/80">NINEA {organization.taxId}</span>
+            <span>·</span>
+            <button
+              type="button"
+              onClick={() => setLegalModalTab('privacy')}
+              className="text-slate-400 hover:text-white hover:underline underline-offset-2 transition-colors"
+            >
+              Politique de confidentialité
+            </button>
+            <span>·</span>
+            <button
+              type="button"
+              onClick={() => setLegalModalTab('terms')}
+              className="text-slate-400 hover:text-white hover:underline underline-offset-2 transition-colors"
+            >
+              Conditions d&apos;utilisation
+            </button>
           </div>
 
-          <div className="flex items-center gap-4 text-[11px] text-slate-500 font-mono">
-            <span>Réseau : {boutiques.length} site(s) actif(s)</span>
+          <div className="flex items-center gap-3 text-[11px] text-slate-500 font-mono">
+            <span>Réseau : {boutiques.length} site(s)</span>
             <span>·</span>
-            <span>Boutique active : {selectedBoutiqueId === 'all' ? 'Toutes' : currentBoutique?.name}</span>
+            <span>
+              Actif : {selectedBoutiqueId === 'all' ? 'Toutes' : currentBoutique?.name}
+            </span>
           </div>
         </div>
       </footer>
+
+      <PrivacyPolicyModal
+        isOpen={legalModalTab !== null}
+        initialTab={legalModalTab || 'privacy'}
+        onClose={() => setLegalModalTab(null)}
+      />
     </div>
   );
 };
 
 export default function App() {
+  const brand = useBrandConfig();
+
+  useEffect(() => {
+    applyBrandThemeToDocument(brand);
+  }, [brand]);
+
   return (
     <AuthProvider>
       <AppProvider>

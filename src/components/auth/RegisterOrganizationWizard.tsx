@@ -14,9 +14,10 @@ import {
   Phone,
   User,
 } from 'lucide-react';
-import { brandConfig } from '../../config/brand.config';
+import { useBrandConfig } from '../../config/brand.config';
 import { useAuth } from '../../context/AuthContext';
 import { BusinessSector, CurrencyCode } from '../../types';
+import { LegalTab, PrivacyPolicyModal } from '../legal/PrivacyPolicyModal';
 import {
   evaluatePasswordStrength,
   validateEmail,
@@ -64,6 +65,8 @@ export const RegisterOrganizationWizard: React.FC<RegisterOrganizationWizardProp
   onGoToLogin,
 }) => {
   const { registerOrganization, isLoading } = useAuth();
+  const brand = useBrandConfig();
+  const [legalModalTab, setLegalModalTab] = useState<LegalTab | null>(null);
 
   const [step, setStep] = useState<1 | 2>(1);
   const [submitError, setSubmitError] = useState<string | null>(null);
@@ -236,7 +239,7 @@ export const RegisterOrganizationWizard: React.FC<RegisterOrganizationWizardProp
               className="h-full rounded-full transition-all duration-300"
               style={{
                 width: step === 1 ? '50%' : '100%',
-                backgroundColor: brandConfig.colors.primary,
+                backgroundColor: brand.colors.primary,
               }}
             />
           </div>
@@ -441,8 +444,8 @@ export const RegisterOrganizationWizard: React.FC<RegisterOrganizationWizardProp
             onClick={handleNextStep}
             className="w-full min-h-[48px] py-3 px-4 rounded-xl text-sm font-extrabold flex items-center justify-center gap-2 transition-all shadow-md hover:opacity-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-offset-slate-900"
             style={{
-              backgroundColor: brandConfig.colors.primary,
-              color: brandConfig.colors.primaryContrast,
+              backgroundColor: brand.colors.primary,
+              color: brand.colors.primaryContrast,
             }}
           >
             <span>Continuer vers le compte administrateur</span>
@@ -715,7 +718,7 @@ export const RegisterOrganizationWizard: React.FC<RegisterOrganizationWizardProp
             </div>
           </div>
 
-          {/* Case CGU obligatoire */}
+          {/* Case CGU & Confidentialité obligatoire */}
           <div>
             <label className="flex items-start gap-2.5 cursor-pointer select-none">
               <input
@@ -729,7 +732,33 @@ export const RegisterOrganizationWizard: React.FC<RegisterOrganizationWizardProp
                 className="mt-0.5 w-4 h-4 rounded bg-slate-950 border-slate-700 text-emerald-500 focus:ring-2 focus:ring-emerald-500/40"
               />
               <span className="text-xs text-slate-300 leading-relaxed">
-                J&apos;accepte les conditions d&apos;utilisation et la politique de confidentialité de la plateforme. *
+                J&apos;accepte les{' '}
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    setLegalModalTab('terms');
+                  }}
+                  className="font-semibold underline underline-offset-2 hover:opacity-80"
+                  style={{ color: brand.colors.secondary }}
+                >
+                  conditions d&apos;utilisation
+                </button>{' '}
+                et la{' '}
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    setLegalModalTab('privacy');
+                  }}
+                  className="font-semibold underline underline-offset-2 hover:opacity-80"
+                  style={{ color: brand.colors.secondary }}
+                >
+                  politique de confidentialité
+                </button>{' '}
+                de {brand.appName}. *
               </span>
             </label>
             {termsError && <p className="text-xs text-rose-400 mt-1">{termsError}</p>}
@@ -754,8 +783,8 @@ export const RegisterOrganizationWizard: React.FC<RegisterOrganizationWizardProp
               disabled={isLoading}
               className="sm:w-2/3 min-h-[48px] py-3 px-4 rounded-xl text-sm font-extrabold flex items-center justify-center gap-2 transition-all shadow-md hover:opacity-95 disabled:opacity-60 disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-offset-slate-900"
               style={{
-                backgroundColor: brandConfig.colors.primary,
-                color: brandConfig.colors.primaryContrast,
+                backgroundColor: brand.colors.primary,
+                color: brand.colors.primaryContrast,
               }}
             >
               {isLoading ? (
@@ -781,12 +810,18 @@ export const RegisterOrganizationWizard: React.FC<RegisterOrganizationWizardProp
             type="button"
             onClick={onGoToLogin}
             className="font-bold hover:underline focus-visible:outline-none focus-visible:ring-2 rounded px-1 py-0.5"
-            style={{ color: brandConfig.colors.primary }}
+            style={{ color: brand.colors.primary }}
           >
             Se connecter
           </button>
         </p>
       </div>
+
+      <PrivacyPolicyModal
+        isOpen={legalModalTab !== null}
+        initialTab={legalModalTab || 'privacy'}
+        onClose={() => setLegalModalTab(null)}
+      />
     </div>
   );
 };

@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { MainTab, useApp } from '../context/AppContext';
+import { useBrandConfig } from '../config/brand.config';
 import { User } from '../types';
 import {
   Store,
@@ -33,6 +34,7 @@ export const Header: React.FC = () => {
     logout,
     resetToDefaults,
   } = useApp();
+  const brand = useBrandConfig();
 
   const [showRoleMenu, setShowRoleMenu] = useState(false);
   const [showBoutiqueMenu, setShowBoutiqueMenu] = useState(false);
@@ -94,9 +96,24 @@ export const Header: React.FC = () => {
             className="flex items-center gap-2.5 shrink-0 hover:opacity-90 transition-opacity"
             title="Retour au Menu principal"
           >
-            <div className="w-8 h-8 rounded-lg bg-emerald-500 flex items-center justify-center text-slate-950 font-extrabold text-lg tracking-tight">
-              {organization.tradeName.charAt(0).toUpperCase()}
-            </div>
+            {brand.logo.imageUrl ? (
+              <img
+                src={brand.logo.imageUrl}
+                alt={brand.logo.altText}
+                referrerPolicy="no-referrer"
+                className="w-8 h-8 rounded-lg object-contain border border-slate-800 bg-slate-950 p-0.5 shrink-0"
+              />
+            ) : (
+              <div
+                className="w-8 h-8 rounded-lg flex items-center justify-center font-extrabold text-sm tracking-tight shrink-0"
+                style={{
+                  backgroundColor: brand.colors.primary,
+                  color: brand.colors.primaryContrast,
+                }}
+              >
+                {organization.tradeName.charAt(0).toUpperCase()}
+              </div>
+            )}
             <span className="text-base lg:text-lg font-bold tracking-tight text-white whitespace-nowrap">
               {organization.tradeName}
             </span>
@@ -267,7 +284,7 @@ export const Header: React.FC = () => {
                       className="w-full text-left px-3.5 py-2 text-xs text-slate-200 hover:bg-slate-800 flex items-center gap-2"
                     >
                       <KeyRound className="w-3.5 h-3.5 text-purple-400" />
-                      <span>Paramètres Écran de Connexion</span>
+                      <span>Marque Blanche, Thème &amp; Connexion</span>
                     </button>
                   </div>
                 )}
@@ -327,7 +344,7 @@ export const Header: React.FC = () => {
                       className="w-full flex items-center justify-center gap-1.5 py-1.5 text-[11px] text-rose-400 hover:bg-rose-950/30 rounded border border-rose-900/30 transition-colors"
                     >
                       <RefreshCw className="w-3 h-3" />
-                      <span>Réinitialiser les données de démo</span>
+                      <span>Réinitialiser les données</span>
                     </button>
                   )}
                 </div>
@@ -403,11 +420,6 @@ export const Header: React.FC = () => {
                   {showSwitchPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                 </button>
               </div>
-              {organization.loginSettings.showQuickDemoProfiles && (
-                <p className="text-[11px] text-slate-500 mt-1.5">
-                  Mot de passe par défaut des comptes démo : <span className="font-mono text-slate-300">admin</span>
-                </p>
-              )}
             </div>
 
             <div className="flex items-center justify-end gap-2 pt-1">

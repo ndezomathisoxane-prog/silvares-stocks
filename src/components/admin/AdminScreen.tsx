@@ -10,6 +10,7 @@ import {
   User,
   UserRole,
 } from '../../types';
+import { WhiteLabelManager } from './WhiteLabelManager';
 import {
   Building2,
   Check,
@@ -120,7 +121,7 @@ export const AdminScreen: React.FC = () => {
   const [profileJobTitle, setProfileJobTitle] = useState(currentUser.jobTitle || '');
   const [profileEmail, setProfileEmail] = useState(currentUser.email);
   const [profilePhone, setProfilePhone] = useState(currentUser.phone || '');
-  const [profilePassword, setProfilePassword] = useState(currentUser.password || 'admin');
+  const [profilePassword, setProfilePassword] = useState(currentUser.password || '');
   const [profilePin, setProfilePin] = useState(currentUser.pinCode || '0000');
 
   const handleSaveMyProfile = (e: React.FormEvent) => {
@@ -130,19 +131,24 @@ export const AdminScreen: React.FC = () => {
       showNotice('error', 'Le code PIN caisse doit contenir exactement 4 chiffres.');
       return;
     }
-    updateUser({
+    const res = updateUser({
       ...currentUser,
       name: profileName.trim(),
       jobTitle: profileJobTitle.trim(),
       email: profileEmail.trim().toLowerCase(),
       phone: profilePhone.trim(),
-      password: profilePassword,
+      password: profilePassword.trim() ? profilePassword : currentUser.password,
       pinCode: profilePin,
     });
+    if (!res.ok) {
+      showNotice('error', res.error || 'Mise à jour impossible.');
+      return;
+    }
     showNotice('success', 'Votre profil utilisateur et vos identifiants ont été mis à jour.');
   };
 
-  // --- 2. USERS MANAGEMENT STATE ---
+  // --- 2. USERS MANAGEMENT STATE (Administrateur / Directeur uniquement) ---
+  const canManageUsers = currentUser.role === 'DIRECTRICE';
   const [userSearch, setUserSearch] = useState('');
   const [userRoleFilter, setUserRoleFilter] = useState<string>('all');
   const [showUserModal, setShowUserModal] = useState(false);
@@ -154,11 +160,15 @@ export const AdminScreen: React.FC = () => {
   const [uJobTitle, setUJobTitle] = useState('');
   const [uRole, setURole] = useState<UserRole>('VENDEUR');
   const [uBoutiqueId, setUBoutiqueId] = useState<string>(boutiques[0]?.id || 'b1');
-  const [uPassword, setUPassword] = useState('admin');
+  const [uPassword, setUPassword] = useState('');
   const [uPinCode, setUPinCode] = useState('1234');
   const [uIsActive, setUIsActive] = useState(true);
 
   const openNewUserModal = () => {
+    if (!canManageUsers) {
+      showNotice('error', 'Seul l’Administrateur / Directeur peut ajouter des utilisateurs.');
+      return;
+    }
     setEditingUser(null);
     setUName('');
     setUEmail('');
@@ -166,13 +176,17 @@ export const AdminScreen: React.FC = () => {
     setUJobTitle('');
     setURole('VENDEUR');
     setUBoutiqueId(boutiques[0]?.id || 'b1');
-    setUPassword('admin');
+    setUPassword('');
     setUPinCode(String(Math.floor(1000 + Math.random() * 9000)));
     setUIsActive(true);
     setShowUserModal(true);
   };
 
   const openEditUserModal = (user: User) => {
+    if (!canManageUsers) {
+      showNotice('error', 'Seul l’Administrateur / Directeur peut modifier les utilisateurs.');
+      return;
+    }
     setEditingUser(user);
     setUName(user.name);
     setUEmail(user.email);
@@ -180,7 +194,7 @@ export const AdminScreen: React.FC = () => {
     setUJobTitle(user.jobTitle || '');
     setURole(user.role);
     setUBoutiqueId(user.boutiqueId);
-    setUPassword(user.password || 'admin');
+    setUPassword(user.password || '');
     setUPinCode(user.pinCode || '0000');
     setUIsActive(user.isActive);
     setShowUserModal(true);
@@ -188,14 +202,22 @@ export const AdminScreen: React.FC = () => {
 
   const handleSaveUserModal = (e: React.FormEvent) => {
     e.preventDefault();
+    if (!canManageUsers) {
+      showNotice('error', 'Seul l’Administrateur / Directeur peut gérer les comptes utilisateurs.');
+      return;
+    }
     if (!uName.trim() || !uEmail.trim()) return;
+    if (!editingUser && uPassword.trim().length < 6) {
+      showNotice('error', 'Veuillez définir un mot de passe d’au moins 6 caractères.');
+      return;
+    }
     if (!/^\d{4}$/.test(uPinCode)) {
       showNotice('error', 'Le code PIN doit comporter exactement 4 chiffres.');
       return;
     }
 
     if (editingUser) {
-      updateUser({
+      const res = updateUser({
         ...editingUser,
         name: uName.trim(),
         email: uEmail.trim().toLowerCase(),
@@ -203,13 +225,17 @@ export const AdminScreen: React.FC = () => {
         jobTitle: uJobTitle.trim(),
         role: uRole,
         boutiqueId: uBoutiqueId,
-        password: uPassword,
+        password: uPassword.trim() ? uPassword : editingUser.password,
         pinCode: uPinCode,
         isActive: uIsActive,
       });
+      if (!res.ok) {
+        showNotice('error', res.error || 'Mise à jour impossible.');
+        return;
+      }
       showNotice('success', `Profil de ${uName.trim()} mis à jour.`);
     } else {
-      addUser({
+      const res = addUser({
         name: uName.trim(),
         email: uEmail.trim().toLowerCase(),
         phone: uPhone.trim(),
@@ -220,12 +246,31 @@ export const AdminScreen: React.FC = () => {
         pinCode: uPinCode,
         isActive: uIsActive,
       });
+      if (!res.ok) {
+        showNotice('error', res.error || 'Création du profil impossible.');
+        return;
+      }
       showNotice('success', `Nouveau profil utilisateur créé pour ${uName.trim()}.`);
     }
     setShowUserModal(false);
   };
 
+  const handleToggleUserActive = (u: User) => {
+    if (!canManageUsers) {
+      showNotice('error', 'Seul l’Administrateur / Directeur peut modifier le statut d’un utilisateur.');
+      return;
+    }
+    const res = toggleUserActive(u.id);
+    if (!res.ok) {
+      showNotice('error', res.error || 'Action impossible.');
+    }
+  };
+
   const handleDeleteUser = (u: User) => {
+    if (!canManageUsers) {
+      showNotice('error', 'Seul l’Administrateur / Directeur peut supprimer un utilisateur.');
+      return;
+    }
     const res = deleteUser(u.id);
     if (!res.ok) {
       showNotice('error', res.error || 'Suppression impossible.');
@@ -331,7 +376,8 @@ export const AdminScreen: React.FC = () => {
     setShowBoutiqueModal(false);
   };
 
-  // --- 5. LOGIN SETTINGS HANDLERS ---
+  // --- 5. LOGIN SETTINGS HANDLER ---
+
   const handleSaveLoginSettings = (e: React.FormEvent) => {
     e.preventDefault();
     if (!orgForm.loginSettings.allowEmailPassword && !orgForm.loginSettings.allowPinLogin) {
@@ -378,7 +424,7 @@ export const AdminScreen: React.FC = () => {
           className="flex items-center gap-1.5 px-3.5 py-2 bg-slate-800 hover:bg-slate-700 border border-slate-700 rounded-lg text-xs font-semibold text-slate-200 transition-colors"
         >
           <LogOut className="w-3.5 h-3.5 text-amber-400" />
-          <span>Verrouiller / Écran de connexion</span>
+          <span>Se déconnecter</span>
         </button>
       </div>
 
@@ -389,7 +435,7 @@ export const AdminScreen: React.FC = () => {
           { id: 'users', label: `Utilisateurs & Profils (${users.length})`, icon: Shield },
           { id: 'organization', label: 'Organisation & Fiscalité', icon: Building2 },
           { id: 'boutiques', label: `Boutiques & Dépôts (${boutiques.length})`, icon: Store },
-          { id: 'login_config', label: 'Écran de Connexion', icon: KeyRound },
+          { id: 'login_config', label: 'Marque Blanche, Thème & Connexion', icon: KeyRound },
         ].map((tab) => {
           const Icon = tab.icon;
           const active = adminSubTab === tab.id;
@@ -604,7 +650,7 @@ export const AdminScreen: React.FC = () => {
                 </select>
               </div>
 
-              {canManageOrg && (
+              {canManageUsers ? (
                 <button
                   type="button"
                   onClick={openNewUserModal}
@@ -613,6 +659,11 @@ export const AdminScreen: React.FC = () => {
                   <UserPlus className="w-4 h-4" />
                   <span>Nouveau Profil Utilisateur</span>
                 </button>
+              ) : (
+                <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-950 border border-slate-800 text-[11px] text-amber-300">
+                  <Lock className="w-3.5 h-3.5" />
+                  Seul l’Administrateur / Directeur peut ajouter des utilisateurs
+                </span>
               )}
             </div>
 
@@ -668,7 +719,7 @@ export const AdminScreen: React.FC = () => {
                           </span>
                         </td>
                         <td className="py-3 px-4 text-center">
-                          {canManageOrg ? (
+                          {canManageUsers ? (
                             <div className="flex items-center justify-center gap-1.5">
                               <button
                                 type="button"
@@ -681,7 +732,7 @@ export const AdminScreen: React.FC = () => {
                               <button
                                 type="button"
                                 disabled={isSelf}
-                                onClick={() => toggleUserActive(u.id)}
+                                onClick={() => handleToggleUserActive(u)}
                                 className="p-1.5 text-slate-400 hover:text-amber-400 hover:bg-slate-800 rounded transition-colors disabled:opacity-30"
                                 title={u.isActive ? 'Suspendre l’accès' : 'Réactiver l’accès'}
                               >
@@ -925,9 +976,10 @@ export const AdminScreen: React.FC = () => {
                   }
                   className="w-full px-3 py-2 bg-slate-950 border border-slate-700 rounded-lg text-xs font-mono text-white disabled:opacity-60"
                 >
-                  <option value={18}>18%</option>
+                  <option value={19.25}>19.25% (Cameroun / CEMAC)</option>
+                  <option value={18}>18% (UEMOA / Standard)</option>
                   <option value={20}>20%</option>
-                  <option value={0}>0%</option>
+                  <option value={0}>0% (Exonéré)</option>
                 </select>
               </div>
             </div>
@@ -1181,208 +1233,193 @@ export const AdminScreen: React.FC = () => {
         </div>
       )}
 
-      {/* TAB 5: PARAMÈTRES DE L'ÉCRAN DE CONNEXION */}
+      {/* TAB 5: MARQUE BLANCHE, THÈME & PARAMÈTRES DE CONNEXION */}
       {adminSubTab === 'login_config' && (
-        <form
-          onSubmit={handleSaveLoginSettings}
-          className="bg-slate-900 border border-slate-800 rounded-xl p-6 space-y-6"
-        >
-          <div className="pb-3 border-b border-slate-800 flex flex-wrap items-center justify-between gap-3">
-            <div>
-              <h2 className="text-sm font-bold text-white">
-                Paramétrage de l’Écran de Connexion & Sécurité Session
-              </h2>
-              <p className="text-xs text-slate-400">
-                Personnalisez les méthodes d’authentification, l’accès rapide par code PIN et les messages d’accueil.
-              </p>
-            </div>
-            <button
-              type="button"
-              onClick={logout}
-              className="px-3.5 py-1.5 bg-slate-800 hover:bg-slate-700 border border-slate-700 rounded-lg text-xs font-semibold text-emerald-400 transition-colors"
-            >
-              Prévisualiser l’écran de connexion
-            </button>
-          </div>
+        <div className="space-y-6">
+          <WhiteLabelManager
+            canManage={canManageOrg}
+            organizationTradeName={organization.tradeName}
+            onNotify={showNotice}
+          />
 
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-            {/* Copy & Session */}
-            <div className="space-y-4">
+          <form
+            onSubmit={handleSaveLoginSettings}
+            className="bg-slate-900 border border-slate-800 rounded-xl p-6 space-y-6"
+          >
+            <div className="pb-3 border-b border-slate-800 flex flex-wrap items-center justify-between gap-3">
               <div>
-                <label className="block text-xs font-semibold text-slate-300 mb-1">
-                  Titre d’accueil sur la page de connexion
-                </label>
-                <input
-                  type="text"
-                  disabled={!canManageOrg}
-                  value={orgForm.loginSettings.welcomeTitle}
-                  onChange={(e) =>
-                    setOrgForm({
-                      ...orgForm,
-                      loginSettings: { ...orgForm.loginSettings, welcomeTitle: e.target.value },
-                    })
-                  }
-                  className="w-full px-3 py-2 bg-slate-950 border border-slate-700 rounded-lg text-xs text-white disabled:opacity-60"
-                />
+                <h2 className="text-sm font-bold text-white">
+                  Paramétrage de l’Écran de Connexion & Sécurité Session
+                </h2>
+                <p className="text-xs text-slate-400">
+                  Personnalisez les méthodes d’authentification, l’accès rapide par code PIN et le délai d’expiration.
+                </p>
               </div>
-
-              <div>
-                <label className="block text-xs font-semibold text-slate-300 mb-1">
-                  Sous-titre / consigne opérateurs
-                </label>
-                <textarea
-                  rows={2}
-                  disabled={!canManageOrg}
-                  value={orgForm.loginSettings.welcomeSubtitle}
-                  onChange={(e) =>
-                    setOrgForm({
-                      ...orgForm,
-                      loginSettings: { ...orgForm.loginSettings, welcomeSubtitle: e.target.value },
-                    })
-                  }
-                  className="w-full px-3 py-2 bg-slate-950 border border-slate-700 rounded-lg text-xs text-white disabled:opacity-60"
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs font-semibold text-slate-300 mb-1">
-                  Durée d’expiration de session (minutes)
-                </label>
-                <select
-                  disabled={!canManageOrg}
-                  value={orgForm.loginSettings.sessionTimeoutMinutes}
-                  onChange={(e) =>
-                    setOrgForm({
-                      ...orgForm,
-                      loginSettings: {
-                        ...orgForm.loginSettings,
-                        sessionTimeoutMinutes: Number(e.target.value),
-                      },
-                    })
-                  }
-                  className="w-full px-3 py-2 bg-slate-950 border border-slate-700 rounded-lg text-xs font-mono text-white disabled:opacity-60"
-                >
-                  <option value={60}>60 min (1 heure)</option>
-                  <option value={240}>240 min (4 heures)</option>
-                  <option value={480}>480 min (Journée de travail 8h)</option>
-                  <option value={1440}>1440 min (24 heures)</option>
-                </select>
-              </div>
-            </div>
-
-            {/* Auth Policies Toggles */}
-            <div className="space-y-3 bg-slate-950/60 border border-slate-800 rounded-xl p-4">
-              <div className="text-xs font-bold text-slate-200 pb-1 border-b border-slate-800">
-                Méthodes & Règles d’Authentification
-              </div>
-
-              <label className="flex items-start gap-3 p-2.5 rounded-lg hover:bg-slate-900/60 cursor-pointer">
-                <input
-                  type="checkbox"
-                  disabled={!canManageOrg}
-                  checked={orgForm.loginSettings.allowEmailPassword}
-                  onChange={(e) =>
-                    setOrgForm({
-                      ...orgForm,
-                      loginSettings: {
-                        ...orgForm.loginSettings,
-                        allowEmailPassword: e.target.checked,
-                      },
-                    })
-                  }
-                  className="mt-0.5 rounded bg-slate-900 border-slate-700 text-emerald-500"
-                />
-                <div>
-                  <div className="text-xs font-semibold text-white">Connexion Email & Mot de passe</div>
-                  <div className="text-[11px] text-slate-400">
-                    Authentification standard recommandée pour la Direction, Gérants et Comptables.
-                  </div>
-                </div>
-              </label>
-
-              <label className="flex items-start gap-3 p-2.5 rounded-lg hover:bg-slate-900/60 cursor-pointer">
-                <input
-                  type="checkbox"
-                  disabled={!canManageOrg}
-                  checked={orgForm.loginSettings.allowPinLogin}
-                  onChange={(e) =>
-                    setOrgForm({
-                      ...orgForm,
-                      loginSettings: { ...orgForm.loginSettings, allowPinLogin: e.target.checked },
-                    })
-                  }
-                  className="mt-0.5 rounded bg-slate-900 border-slate-700 text-emerald-500"
-                />
-                <div>
-                  <div className="text-xs font-semibold text-white">Clavier Tactile Code PIN (4 chiffres)</div>
-                  <div className="text-[11px] text-slate-400">
-                    Permet un changement rapide d’opérateur sur le terminal de caisse tactile.
-                  </div>
-                </div>
-              </label>
-
-              <label className="flex items-start gap-3 p-2.5 rounded-lg hover:bg-slate-900/60 cursor-pointer">
-                <input
-                  type="checkbox"
-                  disabled={!canManageOrg}
-                  checked={orgForm.loginSettings.showQuickDemoProfiles}
-                  onChange={(e) =>
-                    setOrgForm({
-                      ...orgForm,
-                      loginSettings: {
-                        ...orgForm.loginSettings,
-                        showQuickDemoProfiles: e.target.checked,
-                      },
-                    })
-                  }
-                  className="mt-0.5 rounded bg-slate-900 border-slate-700 text-emerald-500"
-                />
-                <div>
-                  <div className="text-xs font-semibold text-white">Afficher les raccourcis de profils sur la page d’accueil</div>
-                  <div className="text-[11px] text-slate-400">
-                    Désactivez en production stricte pour masquer la liste des comptes sur l’écran de connexion.
-                  </div>
-                </div>
-              </label>
-
-              <label className="flex items-start gap-3 p-2.5 rounded-lg hover:bg-slate-900/60 cursor-pointer">
-                <input
-                  type="checkbox"
-                  disabled={!canManageOrg}
-                  checked={orgForm.loginSettings.requirePinForReturns}
-                  onChange={(e) =>
-                    setOrgForm({
-                      ...orgForm,
-                      loginSettings: {
-                        ...orgForm.loginSettings,
-                        requirePinForReturns: e.target.checked,
-                      },
-                    })
-                  }
-                  className="mt-0.5 rounded bg-slate-900 border-slate-700 text-emerald-500"
-                />
-                <div>
-                  <div className="text-xs font-semibold text-white">Sécurité retours & annulations</div>
-                  <div className="text-[11px] text-slate-400">
-                    Exiger un motif obligatoire et validation superviseur lors d’un retour ticket.
-                  </div>
-                </div>
-              </label>
-            </div>
-          </div>
-
-          {canManageOrg && (
-            <div className="flex justify-end pt-3 border-t border-slate-800">
               <button
-                type="submit"
-                className="px-5 py-2 bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-xs rounded-lg transition-colors flex items-center gap-1.5"
+                type="button"
+                onClick={logout}
+                className="px-3.5 py-1.5 bg-slate-800 hover:bg-slate-700 border border-slate-700 rounded-lg text-xs font-semibold text-emerald-400 transition-colors"
               >
-                <Check className="w-4 h-4" />
-                <span>Appliquer à l’écran de connexion</span>
+                Tester l’écran de connexion
               </button>
             </div>
-          )}
-        </form>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+              {/* Copy & Session */}
+              <div className="space-y-4">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-300 mb-1">
+                    Titre d’accueil sur la page de connexion
+                  </label>
+                  <input
+                    type="text"
+                    disabled={!canManageOrg}
+                    value={orgForm.loginSettings.welcomeTitle}
+                    onChange={(e) =>
+                      setOrgForm({
+                        ...orgForm,
+                        loginSettings: { ...orgForm.loginSettings, welcomeTitle: e.target.value },
+                      })
+                    }
+                    className="w-full px-3 py-2 bg-slate-950 border border-slate-700 rounded-lg text-xs text-white disabled:opacity-60"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-slate-300 mb-1">
+                    Sous-titre / consigne opérateurs
+                  </label>
+                  <textarea
+                    rows={2}
+                    disabled={!canManageOrg}
+                    value={orgForm.loginSettings.welcomeSubtitle}
+                    onChange={(e) =>
+                      setOrgForm({
+                        ...orgForm,
+                        loginSettings: { ...orgForm.loginSettings, welcomeSubtitle: e.target.value },
+                      })
+                    }
+                    className="w-full px-3 py-2 bg-slate-950 border border-slate-700 rounded-lg text-xs text-white disabled:opacity-60"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-slate-300 mb-1">
+                    Durée d’expiration de session (minutes)
+                  </label>
+                  <select
+                    disabled={!canManageOrg}
+                    value={orgForm.loginSettings.sessionTimeoutMinutes}
+                    onChange={(e) =>
+                      setOrgForm({
+                        ...orgForm,
+                        loginSettings: {
+                          ...orgForm.loginSettings,
+                          sessionTimeoutMinutes: Number(e.target.value),
+                        },
+                      })
+                    }
+                    className="w-full px-3 py-2 bg-slate-950 border border-slate-700 rounded-lg text-xs font-mono text-white disabled:opacity-60"
+                  >
+                    <option value={15}>15 min (Haute sécurité)</option>
+                    <option value={60}>60 min (1 heure)</option>
+                    <option value={240}>240 min (4 heures)</option>
+                    <option value={480}>480 min (Journée de travail 8h)</option>
+                    <option value={1440}>1440 min (24 heures)</option>
+                  </select>
+                </div>
+              </div>
+
+              {/* Auth Policies Toggles */}
+              <div className="space-y-3 bg-slate-950/60 border border-slate-800 rounded-xl p-4">
+                <div className="text-xs font-bold text-slate-200 pb-1 border-b border-slate-800">
+                  Méthodes & Règles d’Authentification
+                </div>
+
+                <label className="flex items-start gap-3 p-2.5 rounded-lg hover:bg-slate-900/60 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    disabled={!canManageOrg}
+                    checked={orgForm.loginSettings.allowEmailPassword}
+                    onChange={(e) =>
+                      setOrgForm({
+                        ...orgForm,
+                        loginSettings: {
+                          ...orgForm.loginSettings,
+                          allowEmailPassword: e.target.checked,
+                        },
+                      })
+                    }
+                    className="mt-0.5 rounded bg-slate-900 border-slate-700 text-emerald-500"
+                  />
+                  <div>
+                    <div className="text-xs font-semibold text-white">Connexion Email & Mot de passe</div>
+                    <div className="text-[11px] text-slate-400">
+                      Authentification standard recommandée pour la Direction, Gérants et Comptables.
+                    </div>
+                  </div>
+                </label>
+
+                <label className="flex items-start gap-3 p-2.5 rounded-lg hover:bg-slate-900/60 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    disabled={!canManageOrg}
+                    checked={orgForm.loginSettings.allowPinLogin}
+                    onChange={(e) =>
+                      setOrgForm({
+                        ...orgForm,
+                        loginSettings: { ...orgForm.loginSettings, allowPinLogin: e.target.checked },
+                      })
+                    }
+                    className="mt-0.5 rounded bg-slate-900 border-slate-700 text-emerald-500"
+                  />
+                  <div>
+                    <div className="text-xs font-semibold text-white">Clavier Tactile Code PIN (4 chiffres)</div>
+                    <div className="text-[11px] text-slate-400">
+                      Permet un changement rapide d’opérateur sur le terminal de caisse tactile.
+                    </div>
+                  </div>
+                </label>
+
+                <label className="flex items-start gap-3 p-2.5 rounded-lg hover:bg-slate-900/60 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    disabled={!canManageOrg}
+                    checked={orgForm.loginSettings.requirePinForReturns}
+                    onChange={(e) =>
+                      setOrgForm({
+                        ...orgForm,
+                        loginSettings: {
+                          ...orgForm.loginSettings,
+                          requirePinForReturns: e.target.checked,
+                        },
+                      })
+                    }
+                    className="mt-0.5 rounded bg-slate-900 border-slate-700 text-emerald-500"
+                  />
+                  <div>
+                    <div className="text-xs font-semibold text-white">Sécurité retours & annulations</div>
+                    <div className="text-[11px] text-slate-400">
+                      Exiger un motif obligatoire et la validation par PIN superviseur lors d’un retour ticket.
+                    </div>
+                  </div>
+                </label>
+              </div>
+            </div>
+
+            {canManageOrg && (
+              <div className="flex justify-end pt-3 border-t border-slate-800">
+                <button
+                  type="submit"
+                  className="px-5 py-2 bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-xs rounded-lg transition-colors flex items-center gap-1.5"
+                >
+                  <Check className="w-4 h-4" />
+                  <span>Enregistrer la sécurité</span>
+                </button>
+              </div>
+            )}
+          </form>
+        </div>
       )}
 
       {/* MODAL: CREATE / EDIT USER PROFILE */}
@@ -1475,10 +1512,13 @@ export const AdminScreen: React.FC = () => {
                   </select>
                 </div>
                 <div>
-                  <label className="block text-xs font-semibold text-slate-300 mb-1">Mot de passe</label>
+                  <label className="block text-xs font-semibold text-slate-300 mb-1">
+                    {editingUser ? 'Nouveau mot de passe (optionnel)' : 'Mot de passe *'}
+                  </label>
                   <input
-                    type="text"
-                    required
+                    type="password"
+                    required={!editingUser}
+                    placeholder={editingUser ? 'Laisser vide pour conserver' : 'Minimum 6 caractères'}
                     value={uPassword}
                     onChange={(e) => setUPassword(e.target.value)}
                     className="w-full px-3 py-2 bg-slate-950 border border-slate-700 rounded-lg text-xs font-mono text-white"

@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { AlertCircle, ArrowLeft, CheckCircle2, Loader2, Mail, Send } from 'lucide-react';
-import { brandConfig } from '../../config/brand.config';
+import { useBrandConfig } from '../../config/brand.config';
 import { useAuth } from '../../context/AuthContext';
 import { validateEmail } from '../../utils/authValidation';
 
@@ -14,6 +14,7 @@ export const ForgotPasswordForm: React.FC<ForgotPasswordFormProps> = ({
   onBackToLogin,
 }) => {
   const { forgotPassword, isLoading } = useAuth();
+  const brand = useBrandConfig();
   const [email, setEmail] = useState(initialEmail);
   const [touched, setTouched] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
@@ -54,7 +55,7 @@ export const ForgotPasswordForm: React.FC<ForgotPasswordFormProps> = ({
           type="button"
           onClick={onBackToLogin}
           className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-400 hover:text-white transition-colors mb-4 focus-visible:outline-none focus-visible:ring-2 rounded px-1 py-0.5"
-          style={{ ['--tw-ring-color' as string]: brandConfig.colors.primary }}
+          style={{ ['--tw-ring-color' as string]: brand.colors.primary }}
         >
           <ArrowLeft className="w-3.5 h-3.5" />
           <span>Retour à la connexion</span>
@@ -138,8 +139,8 @@ export const ForgotPasswordForm: React.FC<ForgotPasswordFormProps> = ({
           disabled={isLoading}
           className="w-full min-h-[46px] py-3 px-4 rounded-xl text-sm font-bold flex items-center justify-center gap-2 transition-all shadow-sm disabled:opacity-60 disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-offset-slate-900"
           style={{
-            backgroundColor: brandConfig.colors.primary,
-            color: brandConfig.colors.primaryContrast,
+            backgroundColor: brand.colors.primary,
+            color: brand.colors.primaryContrast,
           }}
         >
           {isLoading ? (

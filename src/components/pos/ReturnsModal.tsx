@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { useApp } from '../../context/AppContext';
 import { Sale } from '../../types';
-import { X, Search, RotateCcw, CheckCircle, Eye } from 'lucide-react';
+import { X, Search, RotateCcw, CheckCircle, Eye, Lock } from 'lucide-react';
 import { ReceiptModal } from './ReceiptModal';
 
 interface ReturnsModalProps {
@@ -9,13 +9,18 @@ interface ReturnsModalProps {
 }
 
 export const ReturnsModal: React.FC<ReturnsModalProps> = ({ onClose }) => {
-  const { sales, selectedBoutiqueId, processReturn, formatMoney } = useApp();
+  const { sales, selectedBoutiqueId, processReturn, formatMoney, organization, users, currentUser } = useApp();
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedSale, setSelectedSale] = useState<Sale | null>(null);
   const [returnQuantities, setReturnQuantities] = useState<Record<string, number>>({});
   const [returnReason, setReturnReason] = useState('Article défectueux / Non conforme');
+  const [supervisorPin, setSupervisorPin] = useState('');
+  const [pinError, setPinError] = useState('');
   const [viewTicketSale, setViewTicketSale] = useState<Sale | null>(null);
   const [successMessage, setSuccessMessage] = useState('');
+
+  const requiresSupervisorPin =
+    organization.loginSettings.requirePinForReturns && currentUser.role !== 'DIRECTRICE';
 
   // Filter sales for active boutique or all
   const filteredSales = sales.filter((s) => {
@@ -39,6 +44,8 @@ export const ReturnsModal: React.FC<ReturnsModalProps> = ({ onClose }) => {
       }
     });
     setReturnQuantities(initial);
+    setSupervisorPin('');
+    setPinError('');
     setSelectedSale(sale);
   };
 
@@ -99,6 +106,24 @@ export const ReturnsModal: React.FC<ReturnsModalProps> = ({ onClose }) => {
   const handleConfirmReturn = () => {
     if (!selectedSale || selectedReturnUnits === 0) return;
 
+    if (requiresSupervisorPin) {
+      const cleanedPin = supervisorPin.trim();
+      if (!/^\d{4}$/.test(cleanedPin)) {
+        setPinError('Saisissez un code PIN superviseur à 4 chiffres.');
+        return;
+      }
+      const authorizedSupervisor = users.some(
+        (u) =>
+          u.isActive &&
+          (u.role === 'DIRECTRICE' || u.role === 'GERANT') &&
+          u.pinCode === cleanedPin
+      );
+      if (!authorizedSupervisor) {
+        setPinError('Code PIN superviseur invalide (Directrice ou Gérant requis).');
+        return;
+      }
+    }
+
     const positiveQuantities: Record<string, number> = {};
     selectedSale.items.forEach((item) => {
       const count = Math.abs(returnQuantities[item.productId] ?? 0);
@@ -115,6 +140,8 @@ export const ReturnsModal: React.FC<ReturnsModalProps> = ({ onClose }) => {
     );
     setSelectedSale(null);
     setReturnQuantities({});
+    setSupervisorPin('');
+    setPinError('');
     setTimeout(() => {
       setSuccessMessage('');
     }, 4500);
@@ -427,12 +454,42 @@ export const ReturnsModal: React.FC<ReturnsModalProps> = ({ onClose }) => {
                   </select>
                 </div>
 
+                {requiresSupervisorPin && (
+                  <div className="mb-4 p-3 rounded-lg bg-slate-950/70 border border-amber-700/40 space-y-1.5">
+                    <label
+                      htmlFor="return-supervisor-pin"
+                      className="flex items-center gap-1.5 text-xs font-semibold text-amber-300"
+                    >
+                      <Lock className="w-3.5 h-3.5" />
+                      <span>Validation PIN Superviseur (4 chiffres)</span>
+                    </label>
+                    <input
+                      id="return-supervisor-pin"
+                      type="password"
+                      inputMode="numeric"
+                      maxLength={4}
+                      value={supervisorPin}
+                      onChange={(e) => {
+                        setSupervisorPin(e.target.value.replace(/\D/g, '').slice(0, 4));
+                        setPinError('');
+                      }}
+                      placeholder="Code PIN Directrice ou Gérant"
+                      className="w-full px-3 py-2 bg-slate-900 border border-slate-700 rounded-lg text-xs font-mono tracking-widest text-white focus:outline-none focus:border-amber-500"
+                    />
+                    {pinError && (
+                      <p className="text-[11px] text-rose-400 font-medium">{pinError}</p>
+                    )}
+                  </div>
+                )}
+
                 <div className="flex items-center justify-end gap-2.5">
                   <button
                     type="button"
                     onClick={() => {
                       setSelectedSale(null);
                       setReturnQuantities({});
+                      setSupervisorPin('');
+                      setPinError('');
                     }}
                     className="px-3.5 py-1.5 text-xs text-slate-300 hover:text-white bg-slate-800 rounded-lg transition-colors"
                   >

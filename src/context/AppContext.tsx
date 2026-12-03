@@ -38,7 +38,12 @@ import {
   INITIAL_USERS,
 } from '../data/initialData';
 import { useAuth } from './AuthContext';
-import { AuthRole } from '../services/authService';
+import {
+  AuthOrganisation,
+  AuthRole,
+  removeUserFromDemoDirectory,
+  syncUserInDemoDirectory,
+} from '../services/authService';
 
 export type MainTab = 'menu' | 'pos' | 'stock' | 'purchases' | 'analytics' | 'sales_reps' | 'expenses' | 'admin';
 export type AdminSubTab = 'profile' | 'users' | 'organization' | 'boutiques' | 'login_config';
@@ -95,9 +100,9 @@ interface AppContextType {
   // Users & Profiles
   users: User[];
   currentUser: User;
-  addUser: (user: Omit<User, 'id'>) => User;
-  updateUser: (user: User) => void;
-  toggleUserActive: (id: string) => void;
+  addUser: (user: Omit<User, 'id'>) => { ok: boolean; user?: User; error?: string };
+  updateUser: (user: User) => { ok: boolean; error?: string };
+  toggleUserActive: (id: string) => { ok: boolean; error?: string };
   deleteUser: (id: string) => { ok: boolean; error?: string };
 
   // Navigation & Currency
@@ -215,6 +220,27 @@ const AppContext = createContext<AppContextType | null>(null);
 
 const STORAGE_KEY_PREFIX = 'silvares_stocks_v1_';
 
+const LEGACY_DEFAULT_USER_EMAILS = new Set([
+  'aida.silvares@silvares-stocks.com',
+  'm.diop@silvares-stocks.com',
+  'f.ndiaye@silvares-stocks.com',
+  'c.sow@silvares-stocks.com',
+  'm.ba@silvares-stocks.com',
+  'admin@demo.cm',
+  'gerant@demo.cm',
+  'vendeur@demo.cm',
+  'suspendu@demo.cm',
+]);
+
+const UNAUTHENTICATED_USER_PLACEHOLDER: User = {
+  id: 'unauthenticated',
+  name: 'Visiteur',
+  email: '',
+  role: 'VENDEUR',
+  boutiqueId: 'b1',
+  isActive: false,
+};
+
 export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const auth = useAuth();
 
@@ -253,7 +279,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const [users, setUsers] = useState<User[]>(() => {
     const saved = localStorage.getItem(`${STORAGE_KEY_PREFIX}users`);
-    return saved ? JSON.parse(saved) : INITIAL_USERS;
+    if (!saved) return INITIAL_USERS;
+    try {
+      const parsed = JSON.parse(saved) as User[];
+      return parsed.filter((u) => !LEGACY_DEFAULT_USER_EMAILS.has((u.email || '').toLowerCase()));
+    } catch {
+      return INITIAL_USERS;
+    }
   });
 
   const [selectedBoutiqueId, setSelectedBoutiqueId] = useState<string>(() => {
@@ -270,7 +302,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [currentUserId, setCurrentUserId] = useState<string>(() => {
     if (auth.user?.id) return auth.user.id;
     const savedAuth = localStorage.getItem(`${STORAGE_KEY_PREFIX}auth_user_id`);
-    return savedAuth || 'u1';
+    return savedAuth || '';
   });
 
   const [products, setProducts] = useState<Product[]>(() => {
@@ -406,7 +438,26 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     localStorage.setItem(`${STORAGE_KEY_PREFIX}held_invoices`, JSON.stringify(heldInvoices));
   }, [heldInvoices]);
 
-  const currentUser = users.find((u) => u.id === currentUserId) || users[0];
+  const mapAuthRole = (role: AuthRole): UserRole => {
+    if (role === 'Administrateur') return 'DIRECTRICE';
+    if (role === 'Gérant') return 'GERANT';
+    return 'VENDEUR';
+  };
+
+  const currentUser: User =
+    users.find((u) => u.id === currentUserId) ||
+    (auth.isAuthenticated && auth.user
+      ? {
+          id: auth.user.id,
+          name: auth.user.nom,
+          email: auth.user.email,
+          role: mapAuthRole(auth.user.role),
+          boutiqueId: auth.user.role === 'Administrateur' ? 'all' : boutiques[0]?.id || 'b1',
+          phone: auth.user.telephone,
+          jobTitle: auth.user.role,
+          isActive: true,
+        }
+      : users[0] || UNAUTHENTICATED_USER_PLACEHOLDER);
   const currentBoutique = boutiques.find((b) => b.id === selectedBoutiqueId) || null;
 
   const canAccessTab = (tab: MainTab): boolean => {
@@ -557,47 +608,41 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       setOrganization(nextOrg);
       setCurrency(nextCurrency);
 
-      if (targetOrg.id === 'org-silvares-01') {
-        setBoutiques(INITIAL_BOUTIQUES);
-        setUsers(INITIAL_USERS);
-        setSelectedBoutiqueId(INITIAL_BOUTIQUES[0].id);
-      } else {
-        const orgBoutiques: Boutique[] = [
-          {
-            id: `${targetOrg.id}-b1`,
-            name: `Boutique Principale ${targetOrg.ville || 'Douala'}`,
-            code: 'POS-01',
-            address: targetOrg.ville || 'Douala',
-            city: targetOrg.ville || 'Douala',
-            phone: targetOrg.telephone || '+237 6 90 12 34 56',
-            managerName: targetUser.nom,
-          },
-          {
-            id: `${targetOrg.id}-b2`,
-            name: 'Annexe Centre-Ville',
-            code: 'POS-02',
-            address: targetOrg.ville || 'Douala',
-            city: targetOrg.ville || 'Douala',
-            phone: targetOrg.telephone || '+237 6 90 12 34 56',
-            managerName: targetUser.nom,
-          },
-        ];
-        setBoutiques(orgBoutiques);
-        setSelectedBoutiqueId(mappedRole === 'DIRECTRICE' ? 'all' : orgBoutiques[0].id);
-        setUsers([
-          {
-            id: targetUser.id,
-            name: targetUser.nom,
-            email: targetUser.email,
-            role: mappedRole,
-            boutiqueId: mappedRole === 'DIRECTRICE' ? 'all' : orgBoutiques[0].id,
-            phone: targetUser.telephone,
-            jobTitle: auth.user.role,
-            isActive: true,
-            lastLogin: new Date().toISOString(),
-          },
-        ]);
-      }
+      const orgBoutiques: Boutique[] = [
+        {
+          id: `${targetOrg.id}-b1`,
+          name: `Boutique Principale ${targetOrg.ville || 'Douala'}`,
+          code: 'POS-01',
+          address: targetOrg.ville || 'Douala',
+          city: targetOrg.ville || 'Douala',
+          phone: targetOrg.telephone || '+237 6 90 12 34 56',
+          managerName: targetUser.nom,
+        },
+        {
+          id: `${targetOrg.id}-b2`,
+          name: 'Annexe Centre-Ville',
+          code: 'POS-02',
+          address: targetOrg.ville || 'Douala',
+          city: targetOrg.ville || 'Douala',
+          phone: targetOrg.telephone || '+237 6 90 12 34 56',
+          managerName: targetUser.nom,
+        },
+      ];
+      setBoutiques(orgBoutiques);
+      setSelectedBoutiqueId(mappedRole === 'DIRECTRICE' ? 'all' : orgBoutiques[0].id);
+      setUsers([
+        {
+          id: targetUser.id,
+          name: targetUser.nom,
+          email: targetUser.email,
+          role: mappedRole,
+          boutiqueId: mappedRole === 'DIRECTRICE' ? 'all' : orgBoutiques[0].id,
+          phone: targetUser.telephone,
+          jobTitle: auth.user.role,
+          isActive: true,
+          lastLogin: new Date().toISOString(),
+        },
+      ]);
     } else {
       // Same org: ensure authenticated user exists in users list
       setUsers((prev) => {
@@ -661,7 +706,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       loginSettings: {
         allowEmailPassword: true,
         allowPinLogin: true,
-        showQuickDemoProfiles: true,
+        showQuickDemoProfiles: false,
         requirePinForReturns: true,
         welcomeTitle: payload.tradeName.trim() || payload.orgName.trim(),
         welcomeSubtitle: 'Portail unifié de caisse, gestion des stocks et pilotage multi-boutiques.',
@@ -759,7 +804,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         error: 'Ce profil utilisateur est suspendu. Contactez votre Direction.',
       };
     }
-    if ((matched.password || 'admin') !== password) {
+    if (!matched.password || matched.password !== password) {
       return { ok: false, error: 'Mot de passe incorrect.' };
     }
     completeLoginForUser(matched);
@@ -798,7 +843,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         error: 'Ce profil utilisateur est actuellement désactivé.',
       };
     }
-    if ((matched.password || 'admin') !== password) {
+    if (!matched.password || matched.password !== password) {
       return {
         ok: false,
         error: 'Mot de passe incorrect pour ce profil.',
@@ -812,6 +857,33 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setIsAuthenticated(false);
     auth.logout();
   };
+
+  // Enforce idle session timeout from organization.loginSettings.sessionTimeoutMinutes
+  useEffect(() => {
+    if (!isAuthenticated) return;
+    const timeoutMinutes = organization.loginSettings?.sessionTimeoutMinutes || 480;
+    const timeoutMs = timeoutMinutes * 60 * 1000;
+    let lastActivityAt = Date.now();
+
+    const markActivity = () => {
+      lastActivityAt = Date.now();
+    };
+
+    const events: (keyof WindowEventMap)[] = ['mousemove', 'keydown', 'click', 'touchstart', 'scroll'];
+    events.forEach((evt) => window.addEventListener(evt, markActivity, { passive: true }));
+
+    const interval = window.setInterval(() => {
+      if (Date.now() - lastActivityAt >= timeoutMs) {
+        setIsAuthenticated(false);
+        auth.logout();
+      }
+    }, 30_000);
+
+    return () => {
+      events.forEach((evt) => window.removeEventListener(evt, markActivity));
+      window.clearInterval(interval);
+    };
+  }, [isAuthenticated, organization.loginSettings?.sessionTimeoutMinutes]);
 
   // Boutique CRUD
   const addBoutique = (data: Omit<Boutique, 'id'>): Boutique => {
@@ -839,28 +911,101 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return { ok: true };
   };
 
-  // User Profile CRUD
-  const addUser = (data: Omit<User, 'id'>): User => {
+  const getSyncAuthOrg = (): AuthOrganisation => ({
+    id: organization.id,
+    nom: organization.name,
+    secteur: organization.sector,
+    pays: organization.country,
+    ville: organization.city,
+    telephone: organization.phone,
+    devise: organization.defaultCurrency,
+  });
+
+  // User Profile CRUD — strictly restricted to Administrateur / Directeur (DIRECTRICE)
+  const addUser = (data: Omit<User, 'id'>): { ok: boolean; user?: User; error?: string } => {
+    if (currentUser.role !== 'DIRECTRICE') {
+      return {
+        ok: false,
+        error: 'Seul l’Administrateur / Directeur peut ajouter des utilisateurs.',
+      };
+    }
+    const normalizedEmail = data.email.trim().toLowerCase();
+    if (!normalizedEmail || !data.name.trim()) {
+      return { ok: false, error: 'Le nom complet et l’adresse e-mail sont obligatoires.' };
+    }
+    if (users.some((u) => u.email.toLowerCase() === normalizedEmail)) {
+      return { ok: false, error: 'Un utilisateur existe déjà avec cette adresse e-mail.' };
+    }
     const newUser: User = {
       ...data,
+      email: normalizedEmail,
+      name: data.name.trim(),
       id: `u-${Date.now()}`,
     };
     setUsers((prev) => [...prev, newUser]);
-    return newUser;
+    syncUserInDemoDirectory(getSyncAuthOrg(), newUser);
+    return { ok: true, user: newUser };
   };
 
-  const updateUser = (updated: User) => {
-    setUsers((prev) => prev.map((u) => (u.id === updated.id ? updated : u)));
+  const updateUser = (updated: User): { ok: boolean; error?: string } => {
+    const isAdmin = currentUser.role === 'DIRECTRICE';
+    const isSelfUpdate = updated.id === currentUser.id;
+    if (!isAdmin && !isSelfUpdate) {
+      return {
+        ok: false,
+        error: 'Seul l’Administrateur / Directeur peut modifier les autres profils utilisateurs.',
+      };
+    }
+    const existing = users.find((u) => u.id === updated.id);
+    if (!existing) {
+      return { ok: false, error: 'Utilisateur introuvable.' };
+    }
+    const normalizedEmail = updated.email.trim().toLowerCase();
+    if (users.some((u) => u.id !== updated.id && u.email.toLowerCase() === normalizedEmail)) {
+      return { ok: false, error: 'Cette adresse e-mail est déjà utilisée par un autre profil.' };
+    }
+    // Non-admins editing their own profile cannot escalate their role or activation state
+    const safeUpdated: User = isAdmin
+      ? { ...updated, email: normalizedEmail }
+      : {
+          ...updated,
+          email: normalizedEmail,
+          role: existing.role,
+          boutiqueId: existing.boutiqueId,
+          isActive: existing.isActive,
+        };
+    setUsers((prev) => prev.map((u) => (u.id === safeUpdated.id ? safeUpdated : u)));
+    syncUserInDemoDirectory(getSyncAuthOrg(), safeUpdated);
+    return { ok: true };
   };
 
-  const toggleUserActive = (id: string) => {
-    if (id === currentUser.id) return; // guard against self-suspension
-    setUsers((prev) =>
-      prev.map((u) => (u.id === id ? { ...u, isActive: !u.isActive } : u))
-    );
+  const toggleUserActive = (id: string): { ok: boolean; error?: string } => {
+    if (currentUser.role !== 'DIRECTRICE') {
+      return {
+        ok: false,
+        error: 'Seul l’Administrateur / Directeur peut activer ou suspendre un utilisateur.',
+      };
+    }
+    if (id === currentUser.id) {
+      return { ok: false, error: 'Vous ne pouvez pas suspendre votre propre compte.' };
+    }
+    const target = users.find((u) => u.id === id);
+    if (!target) {
+      return { ok: false, error: 'Utilisateur introuvable.' };
+    }
+    const toggled = { ...target, isActive: !target.isActive };
+    setUsers((prev) => prev.map((u) => (u.id === id ? toggled : u)));
+    syncUserInDemoDirectory(getSyncAuthOrg(), toggled);
+    return { ok: true };
   };
 
   const deleteUser = (id: string): { ok: boolean; error?: string } => {
+    if (currentUser.role !== 'DIRECTRICE') {
+      return {
+        ok: false,
+        error: 'Seul l’Administrateur / Directeur peut supprimer un utilisateur.',
+      };
+    }
     if (id === currentUser.id) {
       return { ok: false, error: 'Vous ne pouvez pas supprimer votre propre profil connecté.' };
     }
@@ -868,6 +1013,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       return { ok: false, error: 'Il doit rester au moins un utilisateur dans l’organisation.' };
     }
     setUsers((prev) => prev.filter((u) => u.id !== id));
+    removeUserFromDemoDirectory(id);
     return { ok: true };
   };
 
@@ -1759,9 +1905,25 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setOrganization(INITIAL_ORGANIZATION);
     setCurrency(INITIAL_ORGANIZATION.defaultCurrency);
     setBoutiques(INITIAL_BOUTIQUES);
-    setUsers(INITIAL_USERS);
+    if (auth.isAuthenticated && auth.user) {
+      const preservedUser: User = {
+        id: auth.user.id,
+        name: auth.user.nom,
+        email: auth.user.email,
+        role: mapAuthRole(auth.user.role),
+        boutiqueId: auth.user.role === 'Administrateur' ? 'all' : 'b1',
+        phone: auth.user.telephone,
+        jobTitle: auth.user.role,
+        isActive: true,
+        lastLogin: new Date().toISOString(),
+      };
+      setUsers([preservedUser]);
+      setCurrentUserId(preservedUser.id);
+    } else {
+      setUsers([]);
+      setCurrentUserId('');
+    }
     setSelectedBoutiqueId('b1');
-    setCurrentUserId('u1');
     setProducts(INITIAL_PRODUCTS);
     setSales(INITIAL_SALES);
     setExpenses(INITIAL_EXPENSES);

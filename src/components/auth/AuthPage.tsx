@@ -1,6 +1,6 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
-import { brandConfig } from '../../config/brand.config';
+import { useBrandConfig } from '../../config/brand.config';
 import { BrandLogo, BrandShowcasePanel } from './BrandShowcasePanel';
 import { LoginForm } from './LoginForm';
 import { RegisterOrganizationWizard } from './RegisterOrganizationWizard';
@@ -11,23 +11,22 @@ type AuthView = 'login' | 'register' | 'forgot_password';
 export const AuthPage: React.FC = () => {
   const [view, setView] = useState<AuthView>('login');
   const [forgotPrefillEmail, setForgotPrefillEmail] = useState('');
+  const activeBrand = useBrandConfig();
+
+  useEffect(() => {
+    document.title = `${activeBrand.appName} — Connexion`;
+  }, [activeBrand.appName]);
 
   return (
-    <div
-      className="min-h-screen bg-slate-950 text-slate-100 flex flex-col justify-between"
-      style={{
-        ['--brand-primary' as string]: brandConfig.colors.primary,
-        ['--brand-secondary' as string]: brandConfig.colors.secondary,
-      }}
-    >
+    <div className="min-h-screen bg-slate-950 text-slate-100 flex flex-col justify-between">
       {/* Mobile compact header (brand logo + quick view toggle) */}
-      <header className="lg:hidden border-b border-slate-900 bg-slate-950/90 px-4 py-3.5">
+      <header className="lg:hidden border-b border-slate-800 bg-slate-950/95 px-4 py-3.5 sticky top-0 z-20 backdrop-blur-sm">
         <div className="max-w-xl mx-auto flex items-center justify-between gap-3">
           <BrandLogo compact />
           <button
             type="button"
             onClick={() => setView(view === 'register' ? 'login' : 'register')}
-            className="px-3 py-1.5 rounded-lg border border-slate-800 bg-slate-900 text-xs font-semibold text-slate-200 hover:bg-slate-800 transition-colors"
+            className="px-3 py-1.5 rounded-lg border border-slate-800 bg-slate-900 text-xs font-semibold text-slate-200 hover:bg-slate-800 transition-colors whitespace-nowrap shrink-0"
           >
             {view === 'register' ? 'Se connecter' : 'Créer une organisation'}
           </button>

@@ -8,12 +8,32 @@ interface ReceiptModalProps {
   onClose: () => void;
 }
 
+const COUNTRY_DIALING_CODES: Record<string, string> = {
+  cameroun: '237',
+  sénégal: '221',
+  senegal: '221',
+  "côte d'ivoire": '225',
+  "cote d'ivoire": '225',
+  gabon: '241',
+  congo: '242',
+  rdc: '243',
+  mali: '223',
+  'burkina faso': '226',
+  togo: '228',
+  bénin: '229',
+  benin: '229',
+  guinée: '224',
+  guinee: '224',
+  france: '33',
+};
+
 export const ReceiptModal: React.FC<ReceiptModalProps> = ({ sale, onClose }) => {
-  const { formatMoney, boutiques, organization } = useApp();
+  const { formatMoney, boutiques, organization, customers } = useApp();
   const [ticketWidth, setTicketWidth] = useState<'80mm' | '58mm'>('80mm');
   const [copied, setCopied] = useState(false);
 
   const boutique = boutiques.find((b) => b.id === sale.boutiqueId);
+  const customer = sale.customerId ? customers.find((c) => c.id === sale.customerId) : undefined;
 
   const handlePrint = () => {
     window.print();
@@ -43,7 +63,16 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({ sale, onClose }) => 
   };
 
   const handleShareWhatsApp = () => {
-    const phone = sale.customerId ? '221' : '';
+    const countryPrefix =
+      COUNTRY_DIALING_CODES[(organization.country || '').trim().toLowerCase()] || '237';
+    const rawCustomerPhone = customer?.phone ? customer.phone.replace(/\D/g, '') : '';
+    const phone = rawCustomerPhone
+      ? rawCustomerPhone.startsWith(countryPrefix)
+        ? rawCustomerPhone
+        : `${countryPrefix}${rawCustomerPhone}`
+      : sale.customerId
+      ? countryPrefix
+      : '';
     const url = `https://wa.me/${phone}?text=${getWhatsAppShareText()}`;
     window.open(url, '_blank');
   };
@@ -173,7 +202,7 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({ sale, onClose }) => 
                 </div>
               )}
               <div className="flex justify-between text-slate-600">
-                <span>Dont TVA (18% / 0%):</span>
+                <span>Dont TVA ({organization.defaultVatRate}% / 0%):</span>
                 <span className="tabular-nums">{formatMoney(sale.vatAmount)}</span>
               </div>
               <div className="flex justify-between text-xs font-black pt-1 border-t border-slate-300 text-slate-900">

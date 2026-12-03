@@ -7,10 +7,9 @@ import {
   Lock,
   LogIn,
   Mail,
-  UserCheck,
 } from 'lucide-react';
 import { AUTH_STORAGE_KEYS } from '../../config/auth.config';
-import { brandConfig } from '../../config/brand.config';
+import { useBrandConfig } from '../../config/brand.config';
 import { useAuth } from '../../context/AuthContext';
 import { validateLoginIdentifier } from '../../utils/authValidation';
 
@@ -19,17 +18,12 @@ interface LoginFormProps {
   onGoToForgotPassword: (currentEmail: string) => void;
 }
 
-const DEMO_TEST_ACCOUNTS = [
-  { label: 'Administrateur', email: 'admin@demo.cm', pwd: 'Demo1234', org: 'Distribution Cameroun SARL' },
-  { label: 'Gérant', email: 'gerant@demo.cm', pwd: 'Demo1234', org: 'Distribution Cameroun SARL' },
-  { label: 'Vendeur', email: 'vendeur@demo.cm', pwd: 'Demo1234', org: 'Distribution Cameroun SARL' },
-];
-
 export const LoginForm: React.FC<LoginFormProps> = ({
   onGoToRegister,
   onGoToForgotPassword,
 }) => {
-  const { login, isLoading, isDemoMode } = useAuth();
+  const { login, isLoading } = useAuth();
+  const brand = useBrandConfig();
 
   const [email, setEmail] = useState(() => {
     try {
@@ -69,14 +63,6 @@ export const LoginForm: React.FC<LoginFormProps> = ({
     if (!res.ok) {
       setServerError(res.error || 'Identifiants incorrects.');
     }
-  };
-
-  const handleQuickFillDemo = (demoEmail: string, demoPwd: string) => {
-    setEmail(demoEmail);
-    setPassword(demoPwd);
-    setTouchedEmail(false);
-    setTouchedPassword(false);
-    setServerError(null);
   };
 
   return (
@@ -154,7 +140,7 @@ export const LoginForm: React.FC<LoginFormProps> = ({
               type="button"
               onClick={() => onGoToForgotPassword(email)}
               className="text-xs font-medium hover:underline focus-visible:outline-none focus-visible:ring-2 rounded px-1"
-              style={{ color: brandConfig.colors.secondary }}
+              style={{ color: brand.colors.secondary }}
             >
               Mot de passe oublié ?
             </button>
@@ -218,8 +204,8 @@ export const LoginForm: React.FC<LoginFormProps> = ({
           disabled={isLoading}
           className="w-full min-h-[48px] py-3 px-4 rounded-xl text-sm font-extrabold flex items-center justify-center gap-2 transition-all shadow-md hover:opacity-95 disabled:opacity-60 disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-offset-slate-900"
           style={{
-            backgroundColor: brandConfig.colors.primary,
-            color: brandConfig.colors.primaryContrast,
+            backgroundColor: brand.colors.primary,
+            color: brand.colors.primaryContrast,
           }}
         >
           {isLoading ? (
@@ -236,31 +222,6 @@ export const LoginForm: React.FC<LoginFormProps> = ({
         </button>
       </form>
 
-      {isDemoMode && (
-        <div className="p-3.5 rounded-xl bg-slate-950/70 border border-slate-800 space-y-2.5">
-          <div className="flex items-center justify-between text-[11px] text-slate-400">
-            <span className="font-semibold text-slate-300 flex items-center gap-1.5">
-              <UserCheck className="w-3.5 h-3.5" style={{ color: brandConfig.colors.primary }} />
-              Mode démo actif — Comptes de test
-            </span>
-            <span className="font-mono text-slate-500">Demo1234</span>
-          </div>
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-            {DEMO_TEST_ACCOUNTS.map((acc) => (
-              <button
-                key={acc.email}
-                type="button"
-                onClick={() => handleQuickFillDemo(acc.email, acc.pwd)}
-                className="text-left px-3 py-2 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-800 hover:border-slate-700 transition-colors focus-visible:outline-none focus-visible:ring-2"
-              >
-                <div className="text-xs font-semibold text-white">{acc.label}</div>
-                <div className="text-[10px] font-mono text-slate-400 truncate">{acc.email}</div>
-              </button>
-            ))}
-          </div>
-        </div>
-      )}
-
       <div className="pt-4 border-t border-slate-800 text-center">
         <p className="text-xs sm:text-sm text-slate-400">
           Pas encore d&apos;organisation ?{' '}
@@ -268,7 +229,7 @@ export const LoginForm: React.FC<LoginFormProps> = ({
             type="button"
             onClick={onGoToRegister}
             className="font-bold hover:underline focus-visible:outline-none focus-visible:ring-2 rounded px-1 py-0.5"
-            style={{ color: brandConfig.colors.primary }}
+            style={{ color: brand.colors.primary }}
           >
             Créer mon organisation
           </button>
