@@ -1,7 +1,7 @@
 import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
 import { useAuth } from './AuthContext';
 
-export type PaymentProvider = 'fedapay' | 'notchpay' | 'paystack' | 'stripe';
+export type PaymentProvider = 'saspay' | 'fedapay' | 'notchpay' | 'paystack' | 'stripe';
 export type SubscriptionPlan = 'FREE' | 'ANNUAL_PRO';
 
 export interface SubscriptionStatus {
@@ -18,12 +18,13 @@ export interface SubscriptionStatus {
   lastPaymentRef: string | null;
   lastPaymentProvider: PaymentProvider | null;
   gatewayConfigured: boolean;
+  paymentLinkUrl: string;
   defaultProvider: PaymentProvider;
 }
 
 export interface CheckoutResponse {
   ok: boolean;
-  mode?: 'live' | 'preview';
+  mode?: 'live' | 'preview' | 'link';
   reference?: string;
   gatewayTxId?: string;
   provider?: PaymentProvider;
@@ -56,11 +57,12 @@ export interface SubscriptionContextType {
     phone?: string;
     customerName?: string;
   }) => Promise<CheckoutResponse>;
-  verifyAnnualPayment: (reference: string) => Promise<VerifyPaymentResponse>;
+  verifyAnnualPayment: (reference: string, externalRef?: string) => Promise<VerifyPaymentResponse>;
 }
 
 const DEFAULT_FREE_LIMIT = 50;
 const DEFAULT_ANNUAL_PRICE = 25000;
+const DEFAULT_PAYMENT_LINK = 'https://link.saspay.me/tgca56tziak';
 
 function makeDefaultStatus(workspaceId = 'default'): SubscriptionStatus {
   return {
@@ -77,7 +79,8 @@ function makeDefaultStatus(workspaceId = 'default'): SubscriptionStatus {
     lastPaymentRef: null,
     lastPaymentProvider: null,
     gatewayConfigured: false,
-    defaultProvider: 'fedapay',
+    paymentLinkUrl: DEFAULT_PAYMENT_LINK,
+    defaultProvider: 'saspay',
   };
 }
 
@@ -267,7 +270,10 @@ export const SubscriptionProvider: React.FC<{ children: React.ReactNode }> = ({ 
     }
   };
 
-  const verifyAnnualPayment: SubscriptionContextType['verifyAnnualPayment'] = async (reference) => {
+  const verifyAnnualPayment: SubscriptionContextType['verifyAnnualPayment'] = async (
+    reference,
+    externalRef
+  ) => {
     if (!token) {
       return { ok: false, error: 'Session expirée. Veuillez vous reconnecter.' };
     }
@@ -278,7 +284,10 @@ export const SubscriptionProvider: React.FC<{ children: React.ReactNode }> = ({ 
           'Content-Type': 'application/json',
           Authorization: `Bearer ${token}`,
         },
-        body: JSON.stringify({ reference }),
+        body: JSON.stringify({
+          reference,
+          ...(externalRef ? { externalRef: externalRef.trim() } : {}),
+        }),
       });
       const data = (await res.json().catch(() => ({}))) as {
         activated?: boolean;

@@ -15,8 +15,10 @@ const ANNUAL_PRICE_AMOUNT = 25000;
 const WORKSPACE_ID_REGEX = /^[a-zA-Z0-9_-]{1,128}$/;
 const TX_REFERENCE_REGEX = /^[a-zA-Z0-9._:-]{4,160}$/;
 
-type PaymentProvider = 'fedapay' | 'notchpay' | 'paystack' | 'stripe';
+type PaymentProvider = 'saspay' | 'fedapay' | 'notchpay' | 'paystack' | 'stripe';
 type SubscriptionPlan = 'FREE' | 'ANNUAL_PRO';
+
+const DEFAULT_SASPAY_LINK = 'https://link.saspay.me/tgca56tziak';
 
 interface SubscriptionRecord {
   workspaceId: string;
@@ -35,7 +37,7 @@ interface PendingCheckoutRecord {
   gatewayTxId: string;
   workspaceId: string;
   provider: PaymentProvider;
-  mode: 'live' | 'preview';
+  mode: 'live' | 'preview' | 'link';
   amount: number;
   currency: string;
   createdAt: string;
@@ -53,14 +55,33 @@ interface AuthenticatedRequest extends Request {
   session?: VerifiedSession;
 }
 
-const VALID_PROVIDERS = new Set<PaymentProvider>(['fedapay', 'notchpay', 'paystack', 'stripe']);
+const VALID_PROVIDERS = new Set<PaymentProvider>([
+  'saspay',
+  'fedapay',
+  'notchpay',
+  'paystack',
+  'stripe',
+]);
 
 function normalizeProvider(raw?: string | null): PaymentProvider {
   const cleaned = (raw || '').trim().toLowerCase() as PaymentProvider;
   if (VALID_PROVIDERS.has(cleaned)) {
     return cleaned;
   }
-  return 'fedapay';
+  return 'saspay';
+}
+
+function getPaymentLinkUrl(): string {
+  const raw = (process.env.PAYMENT_LINK_URL || DEFAULT_SASPAY_LINK).trim();
+  try {
+    const parsed = new URL(raw);
+    if (parsed.protocol === 'https:' && parsed.hostname === 'link.saspay.me') {
+      return parsed.toString();
+    }
+  } catch {
+    // Fallback to fixed SasPay URL
+  }
+  return DEFAULT_SASPAY_LINK;
 }
 
 function getPaymentSecretKey(): string {
@@ -186,6 +207,7 @@ function buildStatusResponse(record: SubscriptionRecord) {
     lastPaymentRef: record.lastPaymentRef,
     lastPaymentProvider: record.lastPaymentProvider,
     gatewayConfigured: getPaymentSecretKey().length > 0,
+    paymentLinkUrl: getPaymentLinkUrl(),
     defaultProvider: normalizeProvider(process.env.PAYMENT_PROVIDER),
   };
 }
@@ -553,6 +575,34 @@ async function startServer() {
     const secretKey = getPaymentSecretKey();
     const reference = `SUB-${Date.now()}-${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
 
+    if (requestedProvider === 'saspay') {
+      const paymentLinkUrl = getPaymentLinkUrl();
+      const linkCheckout: PendingCheckoutRecord = {
+        reference,
+        gatewayTxId: reference,
+        workspaceId: session.workspaceId,
+        provider: 'saspay',
+        mode: 'link',
+        amount: ANNUAL_PRICE_AMOUNT,
+        currency: 'FCFA',
+        createdAt: new Date().toISOString(),
+      };
+      pendingCheckouts.set(reference, linkCheckout);
+      persistSubscriptions();
+
+      res.json({
+        mode: 'link',
+        reference,
+        provider: 'saspay',
+        amount: ANNUAL_PRICE_AMOUNT,
+        currency: 'FCFA',
+        checkoutUrl: paymentLinkUrl,
+        message:
+          'Réglez 25 000 FCFA sur SasPay via le bouton ci-dessous, puis saisissez votre référence de transaction SasPay pour activer l’abonnement.',
+      });
+      return;
+    }
+
     if (!secretKey) {
       const previewCheckout: PendingCheckoutRecord = {
         reference,
@@ -636,8 +686,18 @@ async function startServer() {
     }
 
     const secretKey = getPaymentSecretKey();
+    const externalRef =
+      typeof req.body?.externalRef === 'string' ? req.body.externalRef.trim() : '';
 
-    if (checkout.mode === 'preview') {
+    if (checkout.mode === 'link') {
+      if (!externalRef || !/^[a-zA-Z0-9._:-]{6,120}$/.test(externalRef)) {
+        res.status(400).json({
+          error:
+            'Veuillez saisir une référence de transaction SasPay valide (minimum 6 caractères alphanumériques).',
+        });
+        return;
+      }
+    } else if (checkout.mode === 'preview') {
       if (secretKey) {
         res.status(403).json({
           error: 'Une clé de paiement live est configurée : utilisez une transaction passerelle vérifiée.',
@@ -682,7 +742,7 @@ async function startServer() {
       plan: 'ANNUAL_PRO',
       activatedAt: now.toISOString(),
       expiresAt,
-      lastPaymentRef: checkout.reference,
+      lastPaymentRef: externalRef || checkout.reference,
       lastPaymentProvider: checkout.provider,
       activatedByEmail: session.email || null,
       updatedAt: now.toISOString(),

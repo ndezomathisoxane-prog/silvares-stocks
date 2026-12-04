@@ -15,11 +15,14 @@ import { PaymentProvider, useSubscription } from '../../context/SubscriptionCont
 import { useAuth } from '../../context/AuthContext';
 
 const PROVIDERS: { id: PaymentProvider; label: string; hint: string }[] = [
-  { id: 'fedapay', label: 'FedaPay (Mobile Money / Carte)', hint: 'MTN, Orange, Moov, Visa' },
+  { id: 'saspay', label: 'SasPay (Lien officiel de paiement)', hint: 'Mobile Money & Carte bancaire' },
+  { id: 'fedapay', label: 'FedaPay (Passerelle API)', hint: 'MTN, Orange, Moov, Visa' },
   { id: 'notchpay', label: 'NotchPay (Cameroun / CEMAC)', hint: 'Orange Money, MTN MoMo, Carte' },
   { id: 'paystack', label: 'Paystack', hint: 'Carte bancaire & Mobile Money' },
   { id: 'stripe', label: 'Stripe', hint: 'Carte bancaire internationale' },
 ];
+
+const FALLBACK_SASPAY_URL = 'https://link.saspay.me/tgca56tziak';
 
 function isSafeHttpsUrl(url?: string | null): url is string {
   if (!url) return false;
@@ -37,25 +40,30 @@ export const SubscriptionCheckoutForm: React.FC<{
   const { user } = useAuth();
   const { status, startAnnualCheckout, verifyAnnualPayment } = useSubscription();
 
-  const [provider, setProvider] = useState<PaymentProvider>(status.defaultProvider || 'fedapay');
+  const [provider, setProvider] = useState<PaymentProvider>(status.defaultProvider || 'saspay');
   const [email, setEmail] = useState(user?.email || '');
   const [phone, setPhone] = useState(user?.telephone || '');
+  const [externalRef, setExternalRef] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isVerifying, setIsVerifying] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [pendingRef, setPendingRef] = useState<string | null>(null);
   const [checkoutUrl, setCheckoutUrl] = useState<string | null>(null);
-  const [checkoutMode, setCheckoutMode] = useState<'live' | 'preview' | null>(null);
+  const [checkoutMode, setCheckoutMode] = useState<'live' | 'preview' | 'link' | null>(null);
 
   useEffect(() => {
-    setProvider(status.defaultProvider || 'fedapay');
+    setProvider(status.defaultProvider || 'saspay');
   }, [status.defaultProvider]);
 
   useEffect(() => {
     if (user?.email && !email) setEmail(user.email);
     if (user?.telephone && !phone) setPhone(user.telephone);
   }, [user, email, phone]);
+
+  const directSaspayUrl = isSafeHttpsUrl(status.paymentLinkUrl)
+    ? status.paymentLinkUrl
+    : FALLBACK_SASPAY_URL;
 
   const handleInitiateCheckout = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -74,24 +82,38 @@ export const SubscriptionCheckoutForm: React.FC<{
         return;
       }
       setPendingRef(res.reference);
-      setCheckoutMode(res.mode || 'preview');
-      setCheckoutUrl(isSafeHttpsUrl(res.checkoutUrl) ? res.checkoutUrl : null);
+      setCheckoutMode(res.mode || (provider === 'saspay' ? 'link' : 'preview'));
+      setCheckoutUrl(
+        isSafeHttpsUrl(res.checkoutUrl)
+          ? res.checkoutUrl
+          : provider === 'saspay'
+          ? directSaspayUrl
+          : null
+      );
       setNotice(
         res.message ||
-          'Session de paiement créée. Finalisez le règlement puis cliquez sur « Vérifier et activer ».'
+          'Session de paiement créée. Finalisez le règlement puis validez pour activer l’abonnement.'
       );
     } finally {
       setIsSubmitting(false);
     }
   };
 
-  const handleVerifyPayment = async () => {
+  const handleVerifyPayment = async (e?: React.FormEvent) => {
+    e?.preventDefault();
     if (!pendingRef) return;
+    if (checkoutMode === 'link' && externalRef.trim().length < 6) {
+      setError('Veuillez saisir la référence de transaction reçue après votre paiement SasPay (min. 6 caractères).');
+      return;
+    }
     setError(null);
     setNotice(null);
     setIsVerifying(true);
     try {
-      const res = await verifyAnnualPayment(pendingRef);
+      const res = await verifyAnnualPayment(
+        pendingRef,
+        checkoutMode === 'link' ? externalRef.trim() : undefined
+      );
       if (!res.ok) {
         setError(res.error || 'Le paiement n’est pas encore confirmé.');
         return;
@@ -99,6 +121,7 @@ export const SubscriptionCheckoutForm: React.FC<{
       setPendingRef(null);
       setCheckoutUrl(null);
       setCheckoutMode(null);
+      setExternalRef('');
       setNotice('Abonnement Annuel Pro activé pour 12 mois. Opérations illimitées débloquées !');
       onActivated?.();
     } finally {
@@ -126,15 +149,15 @@ export const SubscriptionCheckoutForm: React.FC<{
         </div>
       </div>
 
-      {!status.gatewayConfigured && (
+      {provider !== 'saspay' && !status.gatewayConfigured && (
         <div className="p-3 rounded-lg bg-amber-950/30 border border-amber-500/30 text-[11px] text-amber-200 flex items-start gap-2">
           <Lock className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
           <div>
-            <span className="font-semibold">Passerelle en mode aperçu :</span> pour déclencher des paiements réels, ajoutez{' '}
+            <span className="font-semibold">Passerelle API en mode aperçu :</span> pour cette passerelle, ajoutez{' '}
             <code className="px-1 py-0.5 rounded bg-slate-900 font-mono text-amber-300">
               PAYMENT_SECRET_KEY
             </code>{' '}
-            dans les secrets serveur (Settings &rarr; Secrets). Aucune clé secrète n’est stockée côté navigateur.
+            dans Settings &rarr; Secrets, ou utilisez directement <span className="font-semibold">SasPay</span> ci-dessous.
           </div>
         </div>
       )}
@@ -157,7 +180,7 @@ export const SubscriptionCheckoutForm: React.FC<{
         <form onSubmit={handleInitiateCheckout} className="space-y-3">
           <div>
             <label className="block text-xs font-semibold text-slate-300 mb-1">
-              Passerelle de paiement
+              Moyen de paiement
             </label>
             <select
               value={provider}
@@ -171,6 +194,26 @@ export const SubscriptionCheckoutForm: React.FC<{
               ))}
             </select>
           </div>
+
+          {provider === 'saspay' && (
+            <div className="p-3 rounded-lg bg-sky-950/30 border border-sky-500/30 flex flex-wrap items-center justify-between gap-2 text-xs">
+              <div className="text-sky-200">
+                <div className="font-semibold">Lien de paiement SasPay configuré</div>
+                <div className="text-[11px] text-sky-300/80 font-mono truncate max-w-[260px] sm:max-w-xs">
+                  {directSaspayUrl}
+                </div>
+              </div>
+              <a
+                href={directSaspayUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-sky-500 hover:bg-sky-400 text-slate-950 font-bold text-[11px] transition-colors shrink-0"
+              >
+                <ExternalLink className="w-3.5 h-3.5" />
+                <span>Ouvrir le lien</span>
+              </a>
+            </div>
+          )}
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
@@ -209,15 +252,17 @@ export const SubscriptionCheckoutForm: React.FC<{
             <CreditCard className="w-4 h-4" />
             <span>
               {isSubmitting
-                ? 'Initialisation sécurisée...'
+                ? 'Préparation du paiement...'
+                : provider === 'saspay'
+                ? `Payer ${status.annualPrice.toLocaleString('fr-FR')} ${status.currency} / an via SasPay`
                 : `Souscrire — ${status.annualPrice.toLocaleString('fr-FR')} ${status.currency} / an`}
             </span>
           </button>
         </form>
       ) : (
-        <div className="p-4 rounded-xl bg-slate-950 border border-slate-800 space-y-3">
+        <form onSubmit={handleVerifyPayment} className="p-4 rounded-xl bg-slate-950 border border-slate-800 space-y-3">
           <div className="flex items-center justify-between text-xs">
-            <span className="text-slate-400">Référence transaction :</span>
+            <span className="text-slate-400">Dossier d’activation :</span>
             <span className="font-mono font-bold text-white">{pendingRef}</span>
           </div>
 
@@ -229,23 +274,44 @@ export const SubscriptionCheckoutForm: React.FC<{
               className="w-full py-2.5 px-4 bg-sky-500 hover:bg-sky-400 text-slate-950 font-bold text-xs rounded-lg transition-colors flex items-center justify-center gap-2"
             >
               <ExternalLink className="w-4 h-4" />
-              <span>Ouvrir la page de paiement sécurisée</span>
+              <span>
+                {checkoutMode === 'link'
+                  ? 'Payer 25 000 FCFA sur SasPay'
+                  : 'Ouvrir la page de paiement sécurisée'}
+              </span>
             </a>
+          )}
+
+          {checkoutMode === 'link' && (
+            <div>
+              <label className="block text-xs font-semibold text-slate-300 mb-1">
+                Référence de transaction SasPay *
+              </label>
+              <input
+                type="text"
+                required
+                value={externalRef}
+                onChange={(e) => setExternalRef(e.target.value)}
+                placeholder="Ex: SP-20261204-8891 (reçu après paiement)"
+                className="w-full px-3 py-2 bg-slate-900 border border-slate-700 rounded-lg text-xs font-mono text-white placeholder-slate-500 focus:outline-none focus:border-emerald-500"
+              />
+            </div>
           )}
 
           <div className="flex items-center gap-2">
             <button
-              type="button"
-              onClick={handleVerifyPayment}
+              type="submit"
               disabled={isVerifying}
               className="flex-1 py-2.5 px-4 bg-emerald-500 hover:bg-emerald-400 disabled:opacity-60 text-slate-950 font-bold text-xs rounded-lg transition-colors flex items-center justify-center gap-2"
             >
               <RefreshCw className={`w-3.5 h-3.5 ${isVerifying ? 'animate-spin' : ''}`} />
               <span>
                 {isVerifying
-                  ? 'Vérification...'
+                  ? 'Activation en cours...'
                   : checkoutMode === 'preview'
                   ? 'Confirmer et activer (Aperçu)'
+                  : checkoutMode === 'link'
+                  ? 'Confirmer le paiement SasPay et activer'
                   : 'Vérifier le paiement et activer'}
               </span>
             </button>
@@ -255,13 +321,14 @@ export const SubscriptionCheckoutForm: React.FC<{
                 setPendingRef(null);
                 setCheckoutUrl(null);
                 setCheckoutMode(null);
+                setExternalRef('');
               }}
               className="px-3.5 py-2.5 bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-medium rounded-lg"
             >
               Annuler
             </button>
           </div>
-        </div>
+        </form>
       )}
 
       <div className="flex items-center gap-2 text-[11px] text-slate-500">

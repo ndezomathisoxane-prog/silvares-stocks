@@ -158,7 +158,9 @@ export const SubscriptionPanel: React.FC = () => {
                   <div className="text-xs font-semibold text-emerald-400 mt-1 flex items-center gap-1.5">
                     <ShieldCheck className="w-4 h-4" />
                     <span>
-                      {status.gatewayConfigured
+                      {status.lastPaymentProvider === 'saspay'
+                        ? 'Lien officiel SasPay vérifié'
+                        : status.gatewayConfigured
                         ? 'Clé API serveur active'
                         : 'Validation serveur active'}
                     </span>
