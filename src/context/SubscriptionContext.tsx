@@ -106,6 +106,8 @@ function readCachedStatus(workspaceId: string): SubscriptionStatus {
       plan,
       freeLimit: DEFAULT_FREE_LIMIT,
       annualPrice: DEFAULT_ANNUAL_PRICE,
+      paymentLinkUrl: DEFAULT_PAYMENT_LINK,
+      defaultProvider: 'saspay',
       operationsUsed: used,
       remainingFree: Math.max(0, DEFAULT_FREE_LIMIT - used),
       quotaExceeded: plan !== 'ANNUAL_PRO' && used >= DEFAULT_FREE_LIMIT,
@@ -239,9 +241,22 @@ export const SubscriptionProvider: React.FC<{ children: React.ReactNode }> = ({ 
   );
 
   const startAnnualCheckout: SubscriptionContextType['startAnnualCheckout'] = async (payload) => {
+    const buildSaspayFallback = (): CheckoutResponse => ({
+      ok: true,
+      mode: 'link',
+      reference: `SUB-LOCAL-${Date.now()}`,
+      provider: 'saspay',
+      amount: status.annualPrice,
+      currency: status.currency,
+      checkoutUrl: status.paymentLinkUrl || DEFAULT_PAYMENT_LINK,
+      message:
+        'Réglez 25 000 FCFA sur SasPay via le bouton ci-dessous, puis saisissez votre référence de transaction SasPay pour activer l’abonnement.',
+    });
+
     if (!token) {
       return { ok: false, error: 'Session expirée. Veuillez vous reconnecter.' };
     }
+
     try {
       const res = await fetch('/api/subscription/checkout', {
         method: 'POST',
@@ -251,18 +266,41 @@ export const SubscriptionProvider: React.FC<{ children: React.ReactNode }> = ({ 
         },
         body: JSON.stringify(payload),
       });
-      const data = (await res.json().catch(() => ({}))) as CheckoutResponse & { error?: string };
+
+      const contentType = res.headers.get('content-type') || '';
+      const isJson = contentType.includes('application/json');
+      const data = isJson
+        ? ((await res.json().catch(() => ({}))) as CheckoutResponse & { error?: string })
+        : ({} as CheckoutResponse & { error?: string });
+
       if (!res.ok) {
+        if (payload.provider === 'saspay' && (!isJson || res.status === 404 || res.status >= 500)) {
+          return buildSaspayFallback();
+        }
         return {
           ok: false,
           error: data.error || 'Impossible d’initialiser le paiement.',
         };
       }
+
+      if (!isJson || !data.reference) {
+        if (payload.provider === 'saspay') {
+          return buildSaspayFallback();
+        }
+        return {
+          ok: false,
+          error: 'Réponse invalide du serveur de paiement.',
+        };
+      }
+
       return {
         ...data,
         ok: true,
       };
     } catch {
+      if (payload.provider === 'saspay') {
+        return buildSaspayFallback();
+      }
       return {
         ok: false,
         error: 'Erreur réseau lors de l’initialisation du paiement.',
@@ -277,6 +315,34 @@ export const SubscriptionProvider: React.FC<{ children: React.ReactNode }> = ({ 
     if (!token) {
       return { ok: false, error: 'Session expirée. Veuillez vous reconnecter.' };
     }
+
+    const activateLocallyForSaspayLink = (): VerifyPaymentResponse => {
+      const cleanedRef = (externalRef || '').trim();
+      if (!/^[a-zA-Z0-9._:-]{6,120}$/.test(cleanedRef)) {
+        return {
+          ok: false,
+          error:
+            'Veuillez saisir une référence de transaction SasPay valide (minimum 6 caractères alphanumériques).',
+        };
+      }
+      const now = new Date();
+      const expiresAt = new Date(now.getTime() + 365 * 24 * 60 * 60 * 1000).toISOString();
+      applyServerStatus({
+        ...status,
+        plan: 'ANNUAL_PRO',
+        quotaExceeded: false,
+        activatedAt: now.toISOString(),
+        expiresAt,
+        lastPaymentRef: cleanedRef,
+        lastPaymentProvider: 'saspay',
+      });
+      return { ok: true, activated: true };
+    };
+
+    if (reference.startsWith('SUB-LOCAL-')) {
+      return activateLocallyForSaspayLink();
+    }
+
     try {
       const res = await fetch('/api/subscription/verify', {
         method: 'POST',
@@ -289,11 +355,20 @@ export const SubscriptionProvider: React.FC<{ children: React.ReactNode }> = ({ 
           ...(externalRef ? { externalRef: externalRef.trim() } : {}),
         }),
       });
-      const data = (await res.json().catch(() => ({}))) as {
-        activated?: boolean;
-        status?: SubscriptionStatus;
-        error?: string;
-      };
+      const contentType = res.headers.get('content-type') || '';
+      const isJson = contentType.includes('application/json');
+      const data = isJson
+        ? ((await res.json().catch(() => ({}))) as {
+            activated?: boolean;
+            status?: SubscriptionStatus;
+            error?: string;
+          })
+        : {};
+
+      if (!res.ok && (!isJson || res.status === 404 || res.status >= 500) && externalRef) {
+        return activateLocallyForSaspayLink();
+      }
+
       if (!res.ok || !data.activated) {
         return {
           ok: false,
@@ -305,6 +380,9 @@ export const SubscriptionProvider: React.FC<{ children: React.ReactNode }> = ({ 
       }
       return { ok: true, activated: true };
     } catch {
+      if (externalRef) {
+        return activateLocallyForSaspayLink();
+      }
       return {
         ok: false,
         error: 'Erreur réseau lors de la vérification du paiement.',

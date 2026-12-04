@@ -218,11 +218,11 @@ export const SubscriptionCheckoutForm: React.FC<{
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
               <label className="block text-xs font-semibold text-slate-300 mb-1">
-                E-mail de facturation *
+                E-mail de facturation {provider !== 'saspay' ? '*' : '(optionnel)'}
               </label>
               <input
                 type="email"
-                required
+                required={provider !== 'saspay'}
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
                 placeholder="direction@entreprise.cm"

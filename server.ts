@@ -1,5 +1,6 @@
 import 'dotenv/config';
-import express, { NextFunction, Request, Response } from 'express';
+import express from 'express';
+import type { NextFunction, Request, Response } from 'express';
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
@@ -254,7 +255,13 @@ function requireWorkspaceAuth(req: AuthenticatedRequest, res: Response, next: Ne
     }
   }
 
-  const sub = typeof payload.sub === 'string' ? payload.sub.trim() : '';
+  const rawSub = payload.sub;
+  const sub =
+    typeof rawSub === 'string'
+      ? rawSub.trim()
+      : typeof rawSub === 'number'
+      ? String(rawSub)
+      : '';
   const orgId = typeof payload.organisationId === 'string' ? payload.organisationId.trim() : '';
   const email = typeof payload.email === 'string' ? payload.email.trim() : '';
   const name = typeof payload.nom === 'string' ? payload.nom.trim() : 'Utilisateur';
