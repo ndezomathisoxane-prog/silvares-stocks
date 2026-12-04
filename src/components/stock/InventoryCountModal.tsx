@@ -76,11 +76,11 @@ export const InventoryCountModal: React.FC<InventoryCountModalProps> = ({ onClos
   const handleApplyAdjustment = () => {
     const ref = `INV-${new Date().getFullYear()}-${Date.now().toString().slice(-4)}`;
 
-    products.forEach((p) => {
+    for (const p of products) {
       const theo = getProductStockInBoutique(p.id, activeBoutiqueId);
       const counted = countedMap[p.id] ?? theo;
       if (counted !== theo) {
-        recordStockAdjustment({
+        const ok = recordStockAdjustment({
           productId: p.id,
           boutiqueId: activeBoutiqueId,
           type: 'AJUSTEMENT_INVENTAIRE',
@@ -88,8 +88,11 @@ export const InventoryCountModal: React.FC<InventoryCountModalProps> = ({ onClos
           reference: ref,
           reason: `Régularisation inventaire physique (Écart de ${counted - theo} ${p.unit})`,
         });
+        if (!ok) {
+          return;
+        }
       }
-    });
+    }
 
     setSessionCompleted(true);
   };

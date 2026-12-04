@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { MainTab, useApp } from '../context/AppContext';
+import { useSubscription } from '../context/SubscriptionContext';
 import { useBrandConfig } from '../config/brand.config';
 import { User } from '../types';
 import {
@@ -17,6 +18,9 @@ import {
   AlertCircle,
   X,
   LayoutGrid,
+  HardDrive,
+  Database,
+  CreditCard,
 } from 'lucide-react';
 
 export const Header: React.FC = () => {
@@ -34,6 +38,7 @@ export const Header: React.FC = () => {
     logout,
     resetToDefaults,
   } = useApp();
+  const { status: subscriptionStatus, openUpgradeModal } = useSubscription();
   const brand = useBrandConfig();
 
   const [showRoleMenu, setShowRoleMenu] = useState(false);
@@ -59,6 +64,7 @@ export const Header: React.FC = () => {
     analytics: 'Analytics BI',
     sales_reps: 'Vendeurs & Objectifs',
     expenses: isSeller ? 'Saisie des Dépenses' : 'Dépenses & P&L',
+    drive: 'Google Drive & Sauvegardes',
     admin: 'Organisation & Profils',
   };
 
@@ -145,7 +151,27 @@ export const Header: React.FC = () => {
 
         {/* Zone 3: Context Controls & User Account Menu */}
         <div className="flex items-center gap-2.5 shrink-0">
-          
+          {/* Compact Subscription Quota Indicator */}
+          <button
+            type="button"
+            onClick={() => openUpgradeModal()}
+            className={`hidden md:flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-xs font-semibold transition-colors whitespace-nowrap ${
+              subscriptionStatus.plan === 'ANNUAL_PRO'
+                ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-400 hover:bg-emerald-500/20'
+                : subscriptionStatus.quotaExceeded
+                ? 'bg-rose-500/15 border-rose-500/40 text-rose-300 hover:bg-rose-500/25'
+                : 'bg-slate-800 border-slate-700 text-slate-200 hover:bg-slate-700'
+            }`}
+            title="Quota d'opérations et abonnement annuel"
+          >
+            <CreditCard className="w-3.5 h-3.5" />
+            <span className="font-mono tabular-nums">
+              {subscriptionStatus.plan === 'ANNUAL_PRO'
+                ? 'Pro Annuel'
+                : `${subscriptionStatus.operationsUsed}/${subscriptionStatus.freeLimit} ops`}
+            </span>
+          </button>
+
           {/* Boutique Selector Dropdown (locked to assigned boutique for VENDEUR) */}
           <div className="relative">
             {isBoutiqueLockedForSeller ? (
@@ -285,6 +311,43 @@ export const Header: React.FC = () => {
                     >
                       <KeyRound className="w-3.5 h-3.5 text-purple-400" />
                       <span>Marque Blanche, Thème &amp; Connexion</span>
+                    </button>
+                    <button
+                      onClick={() => {
+                        setActiveTab('drive');
+                        setShowRoleMenu(false);
+                      }}
+                      className="w-full text-left px-3.5 py-2 text-xs text-slate-200 hover:bg-slate-800 flex items-center gap-2"
+                    >
+                      <HardDrive className="w-3.5 h-3.5 text-sky-400" />
+                      <span>Google Drive &amp; Sauvegardes</span>
+                    </button>
+                    <button
+                      onClick={() => {
+                        openAdminSection('cloud_sync');
+                        setShowRoleMenu(false);
+                      }}
+                      className="w-full text-left px-3.5 py-2 text-xs text-slate-200 hover:bg-slate-800 flex items-center gap-2"
+                    >
+                      <Database className="w-3.5 h-3.5 text-emerald-400" />
+                      <span>Cloud Firestore &amp; Firebase</span>
+                    </button>
+                    <button
+                      onClick={() => {
+                        openAdminSection('subscription');
+                        setShowRoleMenu(false);
+                      }}
+                      className="w-full text-left px-3.5 py-2 text-xs text-slate-200 hover:bg-slate-800 flex items-center justify-between gap-2"
+                    >
+                      <span className="flex items-center gap-2">
+                        <CreditCard className="w-3.5 h-3.5 text-emerald-400" />
+                        <span>Abonnement &amp; Quota</span>
+                      </span>
+                      <span className="text-[10px] font-mono text-emerald-400">
+                        {subscriptionStatus.plan === 'ANNUAL_PRO'
+                          ? 'Pro'
+                          : `${subscriptionStatus.operationsUsed}/${subscriptionStatus.freeLimit}`}
+                      </span>
                     </button>
                   </div>
                 )}

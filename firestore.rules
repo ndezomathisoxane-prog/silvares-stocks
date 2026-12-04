@@ -1,0 +1,424 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // 1. Global Safety Net (Default Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // 2. Hardened Global Primitives
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isOwner(userId) {
+      return isVerified() && request.auth.uid == userId;
+    }
+
+    function isAdmin() {
+      return isVerified() && (
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid)) ||
+        request.auth.token.email == 'ndezomathisoxane@gmail.com'
+      );
+    }
+
+    function isWorkspaceOwner(orgId) {
+      return isVerified() &&
+        exists(/databases/$(database)/documents/workspaces/$(orgId)) &&
+        get(/databases/$(database)/documents/workspaces/$(orgId)).data.ownerId == request.auth.uid;
+    }
+
+    // 3. Entity Validation Blueprints
+    function isValidUserPublicProfile(data) {
+      return data.keys().hasAll(['uid', 'displayName', 'role', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['uid', 'displayName', 'role', 'activeWorkspaceId', 'createdAt', 'updatedAt']) &&
+        isValidId(data.uid) &&
+        data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120 &&
+        data.role in ['user', 'admin'] &&
+        (!('activeWorkspaceId' in data) || (data.activeWorkspaceId is string && data.activeWorkspaceId.size() <= 128 && data.activeWorkspaceId.matches('^[a-zA-Z0-9_\\-]*$'))) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidUserPrivatePii(data) {
+      return data.keys().hasAll(['uid', 'email', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['uid', 'email', 'phone', 'createdAt', 'updatedAt']) &&
+        isValidId(data.uid) &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 180 &&
+        (!('phone' in data) || (data.phone is string && data.phone.size() <= 40)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidAdminRecord(data) {
+      return data.keys().hasAll(['uid', 'email', 'createdAt']) &&
+        data.keys().hasOnly(['uid', 'email', 'createdAt']) &&
+        isValidId(data.uid) &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 180 &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidWorkspace(data) {
+      return data.keys().hasAll([
+          'id', 'ownerId', 'name', 'tradeName', 'sector', 'country',
+          'city', 'defaultCurrency', 'defaultVatRate', 'allowNegativeStock',
+          'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'ownerId', 'name', 'tradeName', 'sector', 'country',
+          'city', 'defaultCurrency', 'defaultVatRate', 'allowNegativeStock',
+          'taxId', 'receiptFooter', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        isValidId(data.ownerId) &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 160 &&
+        data.tradeName is string && data.tradeName.size() >= 1 && data.tradeName.size() <= 120 &&
+        data.sector is string && data.sector.size() >= 1 && data.sector.size() <= 80 &&
+        data.country is string && data.country.size() >= 1 && data.country.size() <= 80 &&
+        data.city is string && data.city.size() >= 1 && data.city.size() <= 80 &&
+        data.defaultCurrency in ['XAF', 'XOF', 'EUR', 'USD', 'GNF'] &&
+        data.defaultVatRate is number && data.defaultVatRate >= 0 && data.defaultVatRate <= 100 &&
+        data.allowNegativeStock is bool &&
+        (!('taxId' in data) || (data.taxId is string && data.taxId.size() <= 64)) &&
+        (!('receiptFooter' in data) || (data.receiptFooter is string && data.receiptFooter.size() <= 240)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidBoutique(data) {
+      return data.keys().hasAll(['id', 'workspaceId', 'ownerId', 'name', 'code', 'isDepot', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly([
+          'id', 'workspaceId', 'ownerId', 'name', 'code', 'city',
+          'address', 'phone', 'managerName', 'isDepot', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        isValidId(data.workspaceId) &&
+        isValidId(data.ownerId) &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 120 &&
+        data.code is string && data.code.size() >= 1 && data.code.size() <= 32 &&
+        (!('city' in data) || (data.city is string && data.city.size() <= 80)) &&
+        (!('address' in data) || (data.address is string && data.address.size() <= 200)) &&
+        (!('phone' in data) || (data.phone is string && data.phone.size() <= 40)) &&
+        (!('managerName' in data) || (data.managerName is string && data.managerName.size() <= 120)) &&
+        data.isDepot is bool &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidProduct(data) {
+      return data.keys().hasAll([
+          'id', 'workspaceId', 'ownerId', 'sku', 'name', 'category',
+          'unit', 'purchasePrice', 'sellingPrice', 'vatRate',
+          'minThreshold', 'stockTotal', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'workspaceId', 'ownerId', 'sku', 'barcode', 'name',
+          'category', 'unit', 'purchasePrice', 'sellingPrice', 'vatRate',
+          'minThreshold', 'supplier', 'stockTotal', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        isValidId(data.workspaceId) &&
+        isValidId(data.ownerId) &&
+        data.sku is string && data.sku.size() >= 1 && data.sku.size() <= 64 &&
+        (!('barcode' in data) || (data.barcode is string && data.barcode.size() <= 64)) &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 160 &&
+        data.category is string && data.category.size() >= 1 && data.category.size() <= 80 &&
+        data.unit in ['pièce', 'carton', 'kg', 'litre', 'paquet', 'boîte'] &&
+        data.purchasePrice is number && data.purchasePrice >= 0 &&
+        data.sellingPrice is number && data.sellingPrice >= 0 &&
+        data.vatRate is number && data.vatRate >= 0 && data.vatRate <= 100 &&
+        data.minThreshold is number && data.minThreshold >= 0 &&
+        (!('supplier' in data) || (data.supplier is string && data.supplier.size() <= 120)) &&
+        data.stockTotal is number &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidSaleRecord(data) {
+      return data.keys().hasAll([
+          'id', 'workspaceId', 'ownerId', 'ticketNumber', 'boutiqueId',
+          'sellerName', 'total', 'itemCount', 'status', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'workspaceId', 'ownerId', 'ticketNumber', 'boutiqueId',
+          'sellerName', 'total', 'itemCount', 'status', 'returnReason',
+          'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        isValidId(data.workspaceId) &&
+        isValidId(data.ownerId) &&
+        data.ticketNumber is string && data.ticketNumber.size() >= 1 && data.ticketNumber.size() <= 64 &&
+        isValidId(data.boutiqueId) &&
+        data.sellerName is string && data.sellerName.size() >= 1 && data.sellerName.size() <= 120 &&
+        data.total is number &&
+        data.itemCount is number && data.itemCount >= 0 &&
+        data.status in ['COMPLETED', 'PARTIALLY_RETURNED', 'RETURNED'] &&
+        (!('returnReason' in data) || (data.returnReason is string && data.returnReason.size() <= 240)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidExpenseRecord(data) {
+      return data.keys().hasAll([
+          'id', 'workspaceId', 'ownerId', 'reference', 'boutiqueId',
+          'category', 'description', 'amount', 'paymentSource', 'status',
+          'requestedBy', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'workspaceId', 'ownerId', 'reference', 'boutiqueId',
+          'category', 'description', 'amount', 'paymentSource', 'status',
+          'requestedBy', 'approvedBy', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        isValidId(data.workspaceId) &&
+        isValidId(data.ownerId) &&
+        data.reference is string && data.reference.size() >= 1 && data.reference.size() <= 64 &&
+        isValidId(data.boutiqueId) &&
+        data.category is string && data.category.size() >= 1 && data.category.size() <= 120 &&
+        data.description is string && data.description.size() >= 1 && data.description.size() <= 300 &&
+        data.amount is number && data.amount > 0 &&
+        data.paymentSource in ['CAISSE', 'BANQUE', 'MOBILE_MONEY'] &&
+        data.status in ['BROUILLON', 'EN_ATTENTE', 'VALIDE', 'REJETE'] &&
+        data.requestedBy is string && data.requestedBy.size() >= 1 && data.requestedBy.size() <= 120 &&
+        (!('approvedBy' in data) || (data.approvedBy is string && data.approvedBy.size() <= 120)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    // 4. Collection Rules
+    match /admins/{adminId} {
+      allow get: if isValidId(adminId) && (isOwner(adminId) || isAdmin());
+      allow list: if isVerified() && resource.data.uid == request.auth.uid;
+      allow create: if isAdmin() &&
+        isValidId(adminId) &&
+        isValidAdminRecord(incoming()) &&
+        incoming().uid == adminId &&
+        incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if isAdmin() && isValidId(adminId);
+    }
+
+    match /users/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isVerified() && resource.data.uid == request.auth.uid;
+      allow create: if isValidId(userId) &&
+        isOwner(userId) &&
+        isValidUserPublicProfile(incoming()) &&
+        incoming().uid == userId &&
+        incoming().role == 'user' &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidUserPublicProfile(incoming()) &&
+        isValidId(userId) &&
+        incoming().uid == existing().uid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          (isOwner(userId) &&
+            incoming().role == existing().role &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'activeWorkspaceId', 'updatedAt'])) ||
+          (isAdmin() &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'role', 'activeWorkspaceId', 'updatedAt']))
+        );
+      allow delete: if isAdmin() && isValidId(userId);
+
+      match /private/{docId} {
+        allow get: if isValidId(userId) && isValidId(docId) && (isOwner(userId) || isAdmin());
+        allow list: if isVerified() && resource.data.uid == request.auth.uid;
+        allow create: if isValidId(userId) &&
+          isValidId(docId) &&
+          isOwner(userId) &&
+          isValidUserPrivatePii(incoming()) &&
+          incoming().uid == userId &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time;
+        allow update: if isValidUserPrivatePii(incoming()) &&
+          isValidId(userId) &&
+          isValidId(docId) &&
+          (isOwner(userId) || isAdmin()) &&
+          incoming().uid == existing().uid &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['email', 'phone', 'updatedAt']);
+        allow delete: if isValidId(userId) && isValidId(docId) && (isOwner(userId) || isAdmin());
+      }
+    }
+
+    match /workspaces/{orgId} {
+      allow get: if isValidId(orgId) && isVerified() && (existing().ownerId == request.auth.uid || isAdmin());
+      allow list: if isVerified() && resource.data.ownerId == request.auth.uid;
+      allow create: if isValidId(orgId) &&
+        isVerified() &&
+        isValidWorkspace(incoming()) &&
+        incoming().id == orgId &&
+        incoming().ownerId == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidWorkspace(incoming()) &&
+        isValidId(orgId) &&
+        isVerified() &&
+        (existing().ownerId == request.auth.uid || isAdmin()) &&
+        incoming().id == existing().id &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'name', 'tradeName', 'sector', 'country', 'city',
+          'defaultCurrency', 'defaultVatRate', 'allowNegativeStock',
+          'taxId', 'receiptFooter', 'updatedAt'
+        ]);
+      allow delete: if isValidId(orgId) && isVerified() && (existing().ownerId == request.auth.uid || isAdmin());
+
+      match /boutiques/{boutiqueId} {
+        allow get: if isValidId(orgId) && isValidId(boutiqueId) && (isWorkspaceOwner(orgId) || isAdmin());
+        allow list: if isVerified() && resource.data.ownerId == request.auth.uid;
+        allow create: if isValidId(orgId) &&
+          isValidId(boutiqueId) &&
+          isWorkspaceOwner(orgId) &&
+          isValidBoutique(incoming()) &&
+          incoming().id == boutiqueId &&
+          incoming().workspaceId == orgId &&
+          incoming().ownerId == request.auth.uid &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time;
+        allow update: if isValidBoutique(incoming()) &&
+          isValidId(orgId) &&
+          isValidId(boutiqueId) &&
+          (isWorkspaceOwner(orgId) || isAdmin()) &&
+          incoming().id == existing().id &&
+          incoming().workspaceId == existing().workspaceId &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'name', 'code', 'city', 'address', 'phone', 'managerName', 'isDepot', 'updatedAt'
+          ]);
+        allow delete: if isValidId(orgId) && isValidId(boutiqueId) && (isWorkspaceOwner(orgId) || isAdmin());
+      }
+
+      match /products/{productId} {
+        allow get: if isValidId(orgId) && isValidId(productId) && (isWorkspaceOwner(orgId) || isAdmin());
+        allow list: if isVerified() && resource.data.ownerId == request.auth.uid;
+        allow create: if isValidId(orgId) &&
+          isValidId(productId) &&
+          isWorkspaceOwner(orgId) &&
+          isValidProduct(incoming()) &&
+          incoming().id == productId &&
+          incoming().workspaceId == orgId &&
+          incoming().ownerId == request.auth.uid &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time;
+        allow update: if isValidProduct(incoming()) &&
+          isValidId(orgId) &&
+          isValidId(productId) &&
+          (isWorkspaceOwner(orgId) || isAdmin()) &&
+          incoming().id == existing().id &&
+          incoming().workspaceId == existing().workspaceId &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          (
+            incoming().diff(existing()).affectedKeys().hasOnly(['stockTotal', 'updatedAt']) ||
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'sku', 'barcode', 'name', 'category', 'unit',
+              'purchasePrice', 'sellingPrice', 'vatRate', 'minThreshold',
+              'supplier', 'stockTotal', 'updatedAt'
+            ])
+          );
+        allow delete: if isValidId(orgId) && isValidId(productId) && (isWorkspaceOwner(orgId) || isAdmin());
+      }
+
+      match /sales/{saleId} {
+        allow get: if isValidId(orgId) && isValidId(saleId) && (isWorkspaceOwner(orgId) || isAdmin());
+        allow list: if isVerified() && resource.data.ownerId == request.auth.uid;
+        allow create: if isValidId(orgId) &&
+          isValidId(saleId) &&
+          isWorkspaceOwner(orgId) &&
+          isValidSaleRecord(incoming()) &&
+          incoming().id == saleId &&
+          incoming().workspaceId == orgId &&
+          incoming().ownerId == request.auth.uid &&
+          incoming().status == 'COMPLETED' &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time;
+        allow update: if isValidSaleRecord(incoming()) &&
+          isValidId(orgId) &&
+          isValidId(saleId) &&
+          incoming().id == existing().id &&
+          incoming().workspaceId == existing().workspaceId &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().ticketNumber == existing().ticketNumber &&
+          incoming().boutiqueId == existing().boutiqueId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          (
+            (isAdmin() &&
+              incoming().diff(existing()).affectedKeys().hasOnly([
+                'status', 'returnReason', 'total', 'itemCount', 'updatedAt'
+              ])) ||
+            (isWorkspaceOwner(orgId) &&
+              existing().status != 'RETURNED' &&
+              incoming().diff(existing()).affectedKeys().hasOnly([
+                'status', 'returnReason', 'total', 'itemCount', 'updatedAt'
+              ]))
+          );
+        allow delete: if isValidId(orgId) && isValidId(saleId) && (isWorkspaceOwner(orgId) || isAdmin());
+      }
+
+      match /expenses/{expenseId} {
+        allow get: if isValidId(orgId) && isValidId(expenseId) && (isWorkspaceOwner(orgId) || isAdmin());
+        allow list: if isVerified() && resource.data.ownerId == request.auth.uid;
+        allow create: if isValidId(orgId) &&
+          isValidId(expenseId) &&
+          isWorkspaceOwner(orgId) &&
+          isValidExpenseRecord(incoming()) &&
+          incoming().id == expenseId &&
+          incoming().workspaceId == orgId &&
+          incoming().ownerId == request.auth.uid &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time;
+        allow update: if isValidExpenseRecord(incoming()) &&
+          isValidId(orgId) &&
+          isValidId(expenseId) &&
+          incoming().id == existing().id &&
+          incoming().workspaceId == existing().workspaceId &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().reference == existing().reference &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          (
+            (isAdmin() &&
+              incoming().diff(existing()).affectedKeys().hasOnly([
+                'boutiqueId', 'category', 'description', 'amount', 'paymentSource', 'status', 'approvedBy', 'updatedAt'
+              ])) ||
+            (isWorkspaceOwner(orgId) &&
+              existing().status != 'VALIDE' &&
+              existing().status != 'REJETE' &&
+              (
+                incoming().diff(existing()).affectedKeys().hasOnly(['status', 'approvedBy', 'updatedAt']) ||
+                incoming().diff(existing()).affectedKeys().hasOnly([
+                  'boutiqueId', 'category', 'description', 'amount', 'paymentSource', 'status', 'updatedAt'
+                ])
+              ))
+          );
+        allow delete: if isValidId(orgId) && isValidId(expenseId) && (isWorkspaceOwner(orgId) || isAdmin());
+      }
+    }
+  }
+}

@@ -39,7 +39,7 @@ export const StockAdjustmentModal: React.FC<StockAdjustmentModalProps> = ({
     e.preventDefault();
     if (!productId || quantity <= 0) return;
 
-    recordStockAdjustment({
+    const ok = recordStockAdjustment({
       productId,
       boutiqueId,
       type,
@@ -48,6 +48,7 @@ export const StockAdjustmentModal: React.FC<StockAdjustmentModalProps> = ({
       reference: reference.trim() || (type === 'RECEPTION_FOURNISSEUR' ? 'BL-RECEPT' : 'CASSE-SORTIE'),
       reason,
     });
+    if (!ok) return;
 
     setSubmitted(true);
     setTimeout(() => {

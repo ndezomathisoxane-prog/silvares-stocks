@@ -10,6 +10,7 @@ import {
   Users,
   Receipt,
   Building2,
+  HardDrive,
   ArrowRight,
 } from 'lucide-react';
 
@@ -81,6 +82,12 @@ export const MenuScreen: React.FC = () => {
       title: 'Vendeurs & Objectifs',
       group: 'management',
       icon: Users,
+    },
+    {
+      id: 'drive',
+      title: 'Google Drive & Sauvegardes',
+      group: 'management',
+      icon: HardDrive,
     },
     {
       id: 'admin',

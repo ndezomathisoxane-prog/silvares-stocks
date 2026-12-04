@@ -11,10 +11,14 @@ import {
   UserRole,
 } from '../../types';
 import { WhiteLabelManager } from './WhiteLabelManager';
+import { FirebaseSyncPanel } from './FirebaseSyncPanel';
+import { SubscriptionPanel } from './SubscriptionPanel';
 import {
   Building2,
   Check,
   Clock,
+  CreditCard,
+  Database,
   Edit2,
   KeyRound,
   Lock,
@@ -436,6 +440,8 @@ export const AdminScreen: React.FC = () => {
           { id: 'organization', label: 'Organisation & Fiscalité', icon: Building2 },
           { id: 'boutiques', label: `Boutiques & Dépôts (${boutiques.length})`, icon: Store },
           { id: 'login_config', label: 'Marque Blanche, Thème & Connexion', icon: KeyRound },
+          { id: 'subscription', label: 'Abonnement & Quota', icon: CreditCard },
+          { id: 'cloud_sync', label: 'Cloud Firebase', icon: Database },
         ].map((tab) => {
           const Icon = tab.icon;
           const active = adminSubTab === tab.id;
@@ -1421,6 +1427,12 @@ export const AdminScreen: React.FC = () => {
           </form>
         </div>
       )}
+
+      {/* TAB 6: ABONNEMENT & QUOTA */}
+      {adminSubTab === 'subscription' && <SubscriptionPanel />}
+
+      {/* TAB 7: CLOUD FIREBASE & FIRESTORE */}
+      {adminSubTab === 'cloud_sync' && <FirebaseSyncPanel />}
 
       {/* MODAL: CREATE / EDIT USER PROFILE */}
       {showUserModal && (

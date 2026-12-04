@@ -5,7 +5,10 @@
 
 import React, { useEffect, useState } from 'react';
 import { AuthProvider } from './context/AuthContext';
+import { FirebaseProvider } from './context/FirebaseContext';
 import { AppProvider, useApp } from './context/AppContext';
+import { SubscriptionProvider } from './context/SubscriptionContext';
+import { ErrorBoundary } from './components/ErrorBoundary';
 import { Header } from './components/Header';
 import { MenuScreen } from './components/menu/MenuScreen';
 import { POSScreen } from './components/pos/POSScreen';
@@ -15,8 +18,10 @@ import { AnalyticsScreen } from './components/analytics/AnalyticsScreen';
 import { SalesRepsScreen } from './components/sales/SalesRepsScreen';
 import { ExpensesScreen } from './components/expenses/ExpensesScreen';
 import { AdminScreen } from './components/admin/AdminScreen';
+import { GoogleDriveScreen } from './components/drive/GoogleDriveScreen';
 import { ProtectedRoute } from './components/auth/ProtectedRoute';
 import { LegalTab, PrivacyPolicyModal } from './components/legal/PrivacyPolicyModal';
+import { SubscriptionModal } from './components/subscription/SubscriptionModal';
 import { applyBrandThemeToDocument, useBrandConfig } from './config/brand.config';
 
 const MainContent: React.FC = () => {
@@ -52,6 +57,7 @@ const MainContent: React.FC = () => {
         {!isSeller && activeTab === 'purchases' && <PurchasesScreen />}
         {!isSeller && activeTab === 'analytics' && <AnalyticsScreen />}
         {!isSeller && activeTab === 'sales_reps' && <SalesRepsScreen />}
+        {!isSeller && activeTab === 'drive' && <GoogleDriveScreen />}
         {!isSeller && activeTab === 'admin' && <AdminScreen />}
       </main>
 
@@ -97,6 +103,7 @@ const MainContent: React.FC = () => {
         initialTab={legalModalTab || 'privacy'}
         onClose={() => setLegalModalTab(null)}
       />
+      <SubscriptionModal />
     </div>
   );
 };
@@ -109,12 +116,18 @@ export default function App() {
   }, [brand]);
 
   return (
-    <AuthProvider>
-      <AppProvider>
-        <ProtectedRoute>
-          <MainContent />
-        </ProtectedRoute>
-      </AppProvider>
-    </AuthProvider>
+    <ErrorBoundary>
+      <FirebaseProvider>
+        <AuthProvider>
+          <SubscriptionProvider>
+            <AppProvider>
+              <ProtectedRoute>
+                <MainContent />
+              </ProtectedRoute>
+            </AppProvider>
+          </SubscriptionProvider>
+        </AuthProvider>
+      </FirebaseProvider>
+    </ErrorBoundary>
   );
 }

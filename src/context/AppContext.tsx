@@ -38,6 +38,7 @@ import {
   INITIAL_USERS,
 } from '../data/initialData';
 import { useAuth } from './AuthContext';
+import { useSubscription } from './SubscriptionContext';
 import {
   AuthOrganisation,
   AuthRole,
@@ -45,8 +46,24 @@ import {
   syncUserInDemoDirectory,
 } from '../services/authService';
 
-export type MainTab = 'menu' | 'pos' | 'stock' | 'purchases' | 'analytics' | 'sales_reps' | 'expenses' | 'admin';
-export type AdminSubTab = 'profile' | 'users' | 'organization' | 'boutiques' | 'login_config';
+export type MainTab =
+  | 'menu'
+  | 'pos'
+  | 'stock'
+  | 'purchases'
+  | 'analytics'
+  | 'sales_reps'
+  | 'expenses'
+  | 'drive'
+  | 'admin';
+export type AdminSubTab =
+  | 'profile'
+  | 'users'
+  | 'organization'
+  | 'boutiques'
+  | 'login_config'
+  | 'subscription'
+  | 'cloud_sync';
 
 export const isTabAllowedForRole = (tab: MainTab, role: UserRole): boolean => {
   if (role === 'VENDEUR') {
@@ -118,7 +135,7 @@ interface AppContextType {
 
   // Products & Stock
   products: Product[];
-  addProduct: (product: Omit<Product, 'id'>) => Product;
+  addProduct: (product: Omit<Product, 'id'>) => Product | null;
   updateProduct: (product: Product) => void;
   deleteProduct: (id: string) => void;
   getProductStockInBoutique: (productId: string, boutiqueId: string) => number;
@@ -130,20 +147,20 @@ interface AppContextType {
     unitCost?: number;
     reference: string;
     reason?: string;
-  }) => void;
+  }) => boolean;
   transferStock: (
     sourceId: string,
     destId: string,
     items: { productId: string; quantity: number }[],
     notes?: string
-  ) => TransferNote;
+  ) => TransferNote | null;
   transferNotes: TransferNote[];
   stockMovements: StockMovement[];
 
   // Sales & POS
   sales: Sale[];
-  recordSale: (saleData: Omit<Sale, 'id' | 'ticketNumber' | 'date' | 'status'>) => Sale;
-  processReturn: (saleId: string, reason: string, returnedQuantities?: Record<string, number>) => void;
+  recordSale: (saleData: Omit<Sale, 'id' | 'ticketNumber' | 'date' | 'status'>) => Sale | null;
+  processReturn: (saleId: string, reason: string, returnedQuantities?: Record<string, number>) => boolean;
   customers: Customer[];
   addCustomer: (customer: Omit<Customer, 'id' | 'currentDebt'>) => Customer;
 
@@ -167,7 +184,7 @@ interface AppContextType {
 
   // Expenses & Cash Drawer
   expenses: Expense[];
-  addExpense: (expense: Omit<Expense, 'id' | 'reference' | 'status'>) => Expense;
+  addExpense: (expense: Omit<Expense, 'id' | 'reference' | 'status'>) => Expense | null;
   updateExpenseStatus: (id: string, status: ExpenseStatus, approvedBy?: string) => void;
   deleteExpense: (id: string) => void;
   getCashRegisterSummary: (boutiqueId: string) => {
@@ -191,7 +208,7 @@ interface AppContextType {
     notes?: string;
     initialStatus?: 'BROUILLON' | 'COMMANDE' | 'RECU';
     initialAmountPaid?: number;
-  }) => PurchaseOrder;
+  }) => PurchaseOrder | null;
   updatePurchaseOrder: (
     orderId: string,
     data: {
@@ -203,7 +220,7 @@ interface AppContextType {
     }
   ) => void;
   removePurchaseOrderItem: (orderId: string, itemIndex: number) => void;
-  receivePurchaseOrder: (orderId: string, receivedItems?: PurchaseItem[]) => void;
+  receivePurchaseOrder: (orderId: string, receivedItems?: PurchaseItem[]) => boolean;
   updatePurchaseOrderStatus: (orderId: string, status: PurchaseOrderStatus) => void;
   recordPurchasePayment: (orderId: string, amount: number) => void;
   deletePurchaseOrder: (orderId: string, revertStock?: boolean) => void;
@@ -212,7 +229,9 @@ interface AppContextType {
   salesRepGoals: SalesRepGoal[];
   updateSalesRepGoal: (goal: SalesRepGoal) => void;
 
-  // Utilities
+  // Utilities & Cloud Backup
+  exportOrganizationSnapshot: () => Record<string, unknown>;
+  restoreOrganizationSnapshot: (raw: unknown) => { ok: boolean; error?: string };
   resetToDefaults: () => void;
 }
 
@@ -243,6 +262,7 @@ const UNAUTHENTICATED_USER_PLACEHOLDER: User = {
 
 export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const auth = useAuth();
+  const subscription = useSubscription();
 
   // Navigation & session
   const [activeTab, setActiveTabState] = useState<MainTab>('menu');
@@ -1051,7 +1071,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   // Product CRUD
-  const addProduct = (data: Omit<Product, 'id'>): Product => {
+  const addProduct = (data: Omit<Product, 'id'>): Product | null => {
+    if (!subscription.consumeOperation('PRODUCT_CREATE')) {
+      return null;
+    }
     const newProduct: Product = {
       ...data,
       id: `p-${Date.now()}`,
@@ -1077,9 +1100,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     unitCost?: number;
     reference: string;
     reason?: string;
-  }) => {
+  }): boolean => {
     const prod = products.find((p) => p.id === data.productId);
-    if (!prod) return;
+    if (!prod) return false;
+    if (!subscription.consumeOperation('STOCK_ADJUSTMENT')) {
+      return false;
+    }
 
     setProducts((prev) =>
       prev.map((p) => {
@@ -1136,6 +1162,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       userName: currentUser.name,
     };
     setStockMovements((prev) => [movement, ...prev]);
+    return true;
   };
 
   // Inter-boutique stock transfer
@@ -1144,7 +1171,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     destId: string,
     items: { productId: string; quantity: number }[],
     notes?: string
-  ): TransferNote => {
+  ): TransferNote | null => {
+    if (!subscription.consumeOperation('STOCK_TRANSFER')) {
+      return null;
+    }
     setProducts((prev) =>
       prev.map((prod) => {
         const transferItem = items.find((i) => i.productId === prod.id);
@@ -1193,7 +1223,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   // Record Sale & Update Stock (supports negative quantities for per-product returns)
-  const recordSale = (saleData: Omit<Sale, 'id' | 'ticketNumber' | 'date' | 'status'>): Sale => {
+  const recordSale = (saleData: Omit<Sale, 'id' | 'ticketNumber' | 'date' | 'status'>): Sale | null => {
+    if (!subscription.consumeOperation('POS_SALE')) {
+      return null;
+    }
     const ticketSeq = sales.length + 1;
     const ticketNumber = `TKT-${new Date().getFullYear()}-${String(ticketSeq).padStart(3, '0')}`;
     const nowIso = new Date().toISOString();
@@ -1355,9 +1388,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     saleId: string,
     reason: string,
     returnedQuantities?: Record<string, number>
-  ) => {
+  ): boolean => {
     const sale = sales.find((s) => s.id === saleId);
-    if (!sale || sale.status === 'RETURNED') return;
+    if (!sale || sale.status === 'RETURNED') return false;
 
     const effectiveReturnQty = (productId: string, maxQty: number): number => {
       if (!returnedQuantities) return Math.max(0, maxQty);
@@ -1372,7 +1405,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       }))
       .filter((entry) => entry.retQty > 0);
 
-    if (itemsToReturn.length === 0) return;
+    if (itemsToReturn.length === 0) return false;
+    if (!subscription.consumeOperation('POS_RETURN')) {
+      return false;
+    }
 
     const isFullReturn =
       !returnedQuantities ||
@@ -1441,7 +1477,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             : s
         )
       );
-      return;
+      return true;
     }
 
     // Partial per-product return: record a negative-quantity return ticket
@@ -1498,6 +1534,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     };
 
     setSales((prev) => [partialReturnSale, ...prev]);
+    return true;
   };
 
   // Customers
@@ -1523,7 +1560,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   // Expenses
-  const addExpense = (expenseData: Omit<Expense, 'id' | 'reference' | 'status'>): Expense => {
+  const addExpense = (expenseData: Omit<Expense, 'id' | 'reference' | 'status'>): Expense | null => {
+    if (!subscription.consumeOperation('EXPENSE_CREATE')) {
+      return null;
+    }
     const refNum = `DEP-${new Date().getFullYear()}-${String(expenses.length + 1).padStart(3, '0')}`;
     const newExpense: Expense = {
       ...expenseData,
@@ -1680,7 +1720,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     notes?: string;
     initialStatus?: 'BROUILLON' | 'COMMANDE' | 'RECU';
     initialAmountPaid?: number;
-  }): PurchaseOrder => {
+  }): PurchaseOrder | null => {
+    if (!subscription.consumeOperation('PURCHASE_ORDER')) {
+      return null;
+    }
     const supplier = suppliers.find((s) => s.id === data.supplierId);
     const subtotalHT = Math.round(data.items.reduce((sum, item) => sum + item.total, 0));
     const vatAmount = Math.round(
@@ -1791,9 +1834,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     });
   };
 
-  const receivePurchaseOrder = (orderId: string, receivedItems?: PurchaseItem[]) => {
+  const receivePurchaseOrder = (orderId: string, receivedItems?: PurchaseItem[]): boolean => {
     const order = purchaseOrders.find((po) => po.id === orderId);
-    if (!order || order.status === 'RECU' || order.status === 'ANNULE') return;
+    if (!order || order.status === 'RECU' || order.status === 'ANNULE') return false;
 
     const finalItems = (receivedItems ?? order.items)
       .filter((item) => item.quantity > 0)
@@ -1802,7 +1845,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         total: Math.round(item.quantity * item.unitCost),
       }));
 
-    if (finalItems.length === 0) return;
+    if (finalItems.length === 0) return false;
+    if (!subscription.consumeOperation('PURCHASE_RECEIVE')) {
+      return false;
+    }
 
     applyPurchaseItemsToStock(finalItems, order.boutiqueId, order.orderNumber);
 
@@ -1837,6 +1883,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         };
       })
     );
+    return true;
   };
 
   const updatePurchaseOrderStatus = (orderId: string, status: PurchaseOrderStatus) => {
@@ -1885,6 +1932,62 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       );
     }
     setPurchaseOrders((prev) => prev.filter((po) => po.id !== orderId));
+  };
+
+  const exportOrganizationSnapshot = (): Record<string, unknown> => ({
+    version: 1,
+    exportedAt: new Date().toISOString(),
+    exportedBy: currentUser.email || currentUser.name,
+    organization,
+    boutiques,
+    products,
+    sales,
+    expenses,
+    customers,
+    shiftClosures,
+    salesRepGoals,
+    transferNotes,
+    suppliers,
+    purchaseOrders,
+  });
+
+  const restoreOrganizationSnapshot = (
+    raw: unknown
+  ): { ok: boolean; error?: string } => {
+    if (!raw || typeof raw !== 'object') {
+      return { ok: false, error: 'Format de sauvegarde JSON invalide.' };
+    }
+    const snap = raw as Record<string, unknown>;
+    if (!snap.organization || !Array.isArray(snap.boutiques) || !Array.isArray(snap.products)) {
+      return {
+        ok: false,
+        error: 'Ce fichier JSON ne correspond pas à une sauvegarde complète d’organisation.',
+      };
+    }
+    const restoredOrg = snap.organization as Organization;
+    setOrganization({
+      ...restoredOrg,
+      holdInvoiceSettings: {
+        ...DEFAULT_HOLD_INVOICE_SETTINGS,
+        ...(restoredOrg.holdInvoiceSettings || {}),
+      },
+    });
+    setBoutiques(snap.boutiques as Boutique[]);
+    setProducts(snap.products as Product[]);
+    if (Array.isArray(snap.sales)) setSales(snap.sales as Sale[]);
+    if (Array.isArray(snap.expenses)) setExpenses(snap.expenses as Expense[]);
+    if (Array.isArray(snap.customers)) setCustomers(snap.customers as Customer[]);
+    if (Array.isArray(snap.shiftClosures))
+      setShiftClosures(snap.shiftClosures as ShiftClosure[]);
+    if (Array.isArray(snap.salesRepGoals))
+      setSalesRepGoals(snap.salesRepGoals as SalesRepGoal[]);
+    if (Array.isArray(snap.transferNotes))
+      setTransferNotes(snap.transferNotes as TransferNote[]);
+    if (Array.isArray(snap.suppliers)) setSuppliers(snap.suppliers as Supplier[]);
+    if (Array.isArray(snap.purchaseOrders))
+      setPurchaseOrders(snap.purchaseOrders as PurchaseOrder[]);
+
+    return { ok: true };
   };
 
   const resetToDefaults = () => {
@@ -2008,6 +2111,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         deletePurchaseOrder,
         salesRepGoals,
         updateSalesRepGoal,
+        exportOrganizationSnapshot,
+        restoreOrganizationSnapshot,
         resetToDefaults,
       }}
     >

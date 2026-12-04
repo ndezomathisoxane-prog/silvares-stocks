@@ -132,7 +132,8 @@ export const ReturnsModal: React.FC<ReturnsModalProps> = ({ onClose }) => {
       }
     });
 
-    processReturn(selectedSale.id, returnReason, positiveQuantities);
+    const ok = processReturn(selectedSale.id, returnReason, positiveQuantities);
+    if (!ok) return;
     setSuccessMessage(
       isFullSelectedReturn
         ? `Le ticket ${selectedSale.ticketNumber} a été entièrement annulé. Tous les articles ont été réintégrés en stock.`

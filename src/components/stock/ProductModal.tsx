@@ -94,7 +94,7 @@ export const ProductModal: React.FC<ProductModalProps> = ({ product, onClose }) 
         isFavorite,
       });
     } else {
-      addProduct({
+      const created = addProduct({
         name: name.trim(),
         sku: sku.trim() || `SKU-${Date.now().toString().slice(-5)}`,
         barcode: barcode.trim() || `6044${Date.now().toString().slice(-8)}`,
@@ -108,6 +108,7 @@ export const ProductModal: React.FC<ProductModalProps> = ({ product, onClose }) 
         stocks: stockArray,
         isFavorite,
       });
+      if (!created) return;
     }
 
     onClose();

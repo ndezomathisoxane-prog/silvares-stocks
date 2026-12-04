@@ -105,7 +105,7 @@ export const ExpensesScreen: React.FC = () => {
     e.preventDefault();
     if (!description.trim() || amount <= 0) return;
 
-    addExpense({
+    const created = addExpense({
       boutiqueId: targetBoutiqueId,
       category,
       description: description.trim(),
@@ -115,6 +115,7 @@ export const ExpensesScreen: React.FC = () => {
       requestedBy: currentUser.name,
       receiptNumber: receiptNumber.trim() || undefined,
     });
+    if (!created) return;
 
     setShowAddModal(false);
     setDescription('');

@@ -327,6 +327,8 @@ export const POSScreen: React.FC = () => {
       returnReason: hasReturnedItems ? 'Retour produit en caisse (quantité négative)' : undefined,
     });
 
+    if (!newSale) return;
+
     setShowPaymentModal(false);
     clearCart();
     setIsReturnMode(false);
@@ -351,7 +353,7 @@ export const POSScreen: React.FC = () => {
   const handleSaveCashExpense = (e: React.FormEvent) => {
     e.preventDefault();
     if (!cashExpDesc.trim() || cashExpAmount <= 0) return;
-    addExpense({
+    const created = addExpense({
       boutiqueId: selectedBoutiqueId === 'all' ? 'b1' : selectedBoutiqueId,
       category: cashExpCategory,
       description: cashExpDesc.trim(),
@@ -360,6 +362,7 @@ export const POSScreen: React.FC = () => {
       paymentSource: 'CAISSE',
       requestedBy: currentUser.name,
     });
+    if (!created) return;
     setShowCashExpenseModal(false);
     setCashExpDesc('');
     setCashExpAmount(2000);

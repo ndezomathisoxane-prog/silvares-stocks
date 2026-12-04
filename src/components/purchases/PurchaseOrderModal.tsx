@@ -283,12 +283,19 @@ export const PurchaseOrderModal: React.FC<PurchaseOrderModalProps> = ({
     setItems((prev) => prev.filter((_, idx) => idx !== index));
   };
 
-  const materializeCustomProducts = (): PurchaseItem[] => {
+  const materializeCustomProducts = (): PurchaseItem[] | null => {
     const supplier = suppliers.find((s) => s.id === supplierId);
-    return items.map((item) => {
-      if (!item.productId.startsWith('custom-')) return item;
+    const resolved: PurchaseItem[] = [];
+    for (const item of items) {
+      if (!item.productId.startsWith('custom-')) {
+        resolved.push(item);
+        continue;
+      }
       const draft = customDrafts[item.productId];
-      if (!draft) return item;
+      if (!draft) {
+        resolved.push(item);
+        continue;
+      }
 
       const created = addProduct({
         sku: item.sku,
@@ -303,13 +310,15 @@ export const PurchaseOrderModal: React.FC<PurchaseOrderModalProps> = ({
         supplier: supplier?.name || 'Fournisseur',
         stocks: boutiques.map((b) => ({ boutiqueId: b.id, quantity: 0 })),
       });
+      if (!created) return null;
 
-      return {
+      resolved.push({
         ...item,
         productId: created.id,
         sku: created.sku,
-      };
-    });
+      });
+    }
+    return resolved;
   };
 
   const subtotalHT = Math.round(items.reduce((sum, i) => sum + i.total, 0));
@@ -321,7 +330,8 @@ export const PurchaseOrderModal: React.FC<PurchaseOrderModalProps> = ({
   const handleCreate = (initialStatus: 'BROUILLON' | 'COMMANDE' | 'RECU') => {
     if (!supplierId || !boutiqueId || items.length === 0) return;
     const finalizedItems = materializeCustomProducts();
-    createPurchaseOrder({
+    if (!finalizedItems) return;
+    const createdOrder = createPurchaseOrder({
       supplierId,
       boutiqueId,
       expectedDate,
@@ -330,12 +340,14 @@ export const PurchaseOrderModal: React.FC<PurchaseOrderModalProps> = ({
       initialStatus,
       initialAmountPaid: paidImmediately ? totalTTC : 0,
     });
+    if (!createdOrder) return;
     onClose();
   };
 
   const handleSaveEdit = () => {
     if (!order || !supplierId || !boutiqueId || items.length === 0) return;
     const finalizedItems = materializeCustomProducts();
+    if (!finalizedItems) return;
     updatePurchaseOrder(order.id, {
       supplierId,
       boutiqueId,

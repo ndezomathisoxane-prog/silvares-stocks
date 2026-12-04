@@ -12,6 +12,7 @@ import { AUTH_STORAGE_KEYS } from '../../config/auth.config';
 import { useBrandConfig } from '../../config/brand.config';
 import { useAuth } from '../../context/AuthContext';
 import { validateLoginIdentifier } from '../../utils/authValidation';
+import { GoogleSignInButton } from '../drive/GoogleSignInButton';
 
 interface LoginFormProps {
   onGoToRegister: () => void;
@@ -22,7 +23,7 @@ export const LoginForm: React.FC<LoginFormProps> = ({
   onGoToRegister,
   onGoToForgotPassword,
 }) => {
-  const { login, isLoading } = useAuth();
+  const { login, loginWithGoogle, isLoading } = useAuth();
   const brand = useBrandConfig();
 
   const [email, setEmail] = useState(() => {
@@ -221,6 +222,27 @@ export const LoginForm: React.FC<LoginFormProps> = ({
           )}
         </button>
       </form>
+
+      <div className="space-y-3">
+        <div className="relative flex items-center justify-center">
+          <div className="border-t border-slate-800 w-full" />
+          <span className="px-3 bg-slate-900 text-[11px] text-slate-500">ou</span>
+          <div className="border-t border-slate-800 w-full" />
+        </div>
+        <div className="flex justify-center">
+          <GoogleSignInButton
+            isLoading={isLoading}
+            label="Se connecter avec Google"
+            onClick={async () => {
+              setServerError(null);
+              const res = await loginWithGoogle();
+              if (!res.ok) {
+                setServerError(res.error || 'Échec de connexion avec Google.');
+              }
+            }}
+          />
+        </div>
+      </div>
 
       <div className="pt-4 border-t border-slate-800 text-center">
         <p className="text-xs sm:text-sm text-slate-400">

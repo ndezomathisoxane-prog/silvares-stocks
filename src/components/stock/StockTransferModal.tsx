@@ -42,6 +42,7 @@ export const StockTransferModal: React.FC<StockTransferModalProps> = ({ onClose 
     if (transferItems.length === 0) return;
 
     const note = transferStock(sourceId, destId, transferItems, notes);
+    if (!note) return;
     setCreatedNote(note);
   };
 

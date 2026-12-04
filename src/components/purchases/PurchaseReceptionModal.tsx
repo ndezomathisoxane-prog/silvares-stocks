@@ -76,7 +76,8 @@ export const PurchaseReceptionModal: React.FC<PurchaseReceptionModalProps> = ({
     const finalItems: PurchaseItem[] = activeLines.map(
       ({ orderedQuantity: _ordered, ...rest }) => rest
     );
-    receivePurchaseOrder(order.id, finalItems);
+    const ok = receivePurchaseOrder(order.id, finalItems);
+    if (!ok) return;
     onClose();
   };
 

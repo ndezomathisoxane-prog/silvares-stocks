@@ -8,6 +8,11 @@ import {
   registerOrganizationRequest,
   RegisterOrganizationPayload,
 } from '../services/authService';
+import {
+  googleDriveSignIn,
+  googleDriveSignOut,
+} from '../services/googleDriveService';
+import { ensureUserProfilesInFirestore } from '../services/firestoreSyncService';
 import { isValidJwtToken } from '../utils/authValidation';
 
 interface StoredSessionMeta {
@@ -28,6 +33,7 @@ export interface AuthContextType {
     password: string,
     rememberMe?: boolean
   ) => Promise<{ ok: boolean; error?: string }>;
+  loginWithGoogle: () => Promise<{ ok: boolean; error?: string }>;
   registerOrganization: (
     payload: RegisterOrganizationPayload
   ) => Promise<{ ok: boolean; error?: string }>;
@@ -111,6 +117,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const logout = useCallback(() => {
     clearPersistedSession();
+    void googleDriveSignOut().catch(() => {
+      // Ignore if not signed in to Firebase
+    });
     setToken(null);
     setUser(null);
     setOrganisation(null);
@@ -197,6 +206,69 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
   };
 
+  const loginWithGoogle: AuthContextType['loginWithGoogle'] = async () => {
+    setIsLoading(true);
+    try {
+      const { user: fbUser } = await googleDriveSignIn();
+      const orgId = `ws_${fbUser.uid.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 28)}`;
+      await ensureUserProfilesInFirestore(fbUser, orgId);
+
+      const email = (fbUser.email || `${fbUser.uid}@google.user`).toLowerCase();
+      const displayName = fbUser.displayName || email.split('@')[0] || 'Administrateur Google';
+      const authUser: AuthUser = {
+        id: fbUser.uid,
+        nom: displayName,
+        email,
+        username: email.split('@')[0],
+        role: 'Administrateur',
+        telephone: fbUser.phoneNumber || '',
+      };
+      const authOrg: AuthOrganisation = {
+        id: orgId,
+        nom: `Organisation de ${displayName}`,
+        devise: 'XAF',
+      };
+
+      const encodeB64 = (v: string) => {
+        const bytes = new TextEncoder().encode(v);
+        let bin = '';
+        bytes.forEach((b) => {
+          bin += String.fromCharCode(b);
+        });
+        return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+      };
+      const nowSec = Math.floor(Date.now() / 1000);
+      const sessionToken = `${encodeB64(
+        JSON.stringify({ alg: 'HS256', typ: 'JWT' })
+      )}.${encodeB64(
+        JSON.stringify({
+          sub: authUser.id,
+          email: authUser.email,
+          nom: authUser.nom,
+          role: authUser.role,
+          organisationId: authOrg.id,
+          organisationNom: authOrg.nom,
+          iat: nowSec,
+          exp: nowSec + 60 * 60 * 24 * 7,
+        })
+      )}.${encodeB64(`firebase-${authUser.id}`)}`;
+
+      persistSession(sessionToken, { user: authUser, organisation: authOrg }, true);
+      localStorage.setItem(AUTH_STORAGE_KEYS.rememberedEmail, email);
+      setLastRegistration(null);
+      setToken(sessionToken);
+      setUser(authUser);
+      setOrganisation(authOrg);
+      return { ok: true };
+    } catch (err) {
+      const message =
+        err instanceof Error ? err.message : 'Erreur lors de la connexion Google.';
+      return { ok: false, error: message };
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
   return (
     <AuthContext.Provider
       value={{
@@ -208,6 +280,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         isDemoMode: DEMO_MODE,
         lastRegistration,
         login,
+        loginWithGoogle,
         registerOrganization,
         forgotPassword,
         logout,
