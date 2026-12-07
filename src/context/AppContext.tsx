@@ -9,6 +9,8 @@ import {
   HeldInvoice,
   HeldInvoiceItem,
   HoldInvoiceSettings,
+  InventoryItemChange,
+  InventorySession,
   Organization,
   Product,
   PurchaseItem,
@@ -18,6 +20,7 @@ import {
   SalesRepGoal,
   ShiftClosure,
   StockMovement,
+  StockMovementType,
   Supplier,
   TransferNote,
   User,
@@ -142,12 +145,17 @@ interface AppContextType {
   recordStockAdjustment: (data: {
     productId: string;
     boutiqueId: string;
-    type: 'RECEPTION_FOURNISSEUR' | 'CASSE_PERTE' | 'AJUSTEMENT_INVENTAIRE';
+    type: 'ENTREE_STOCK' | 'SORTIE_STOCK' | 'RECEPTION_FOURNISSEUR' | 'CASSE_PERTE' | 'AJUSTEMENT_INVENTAIRE';
     quantity: number;
     unitCost?: number;
     reference: string;
     reason?: string;
   }) => boolean;
+  recordInventorySession: (data: {
+    boutiqueId: string;
+    countedMap: Record<string, number>;
+    notes?: string;
+  }) => InventorySession | null;
   transferStock: (
     sourceId: string,
     destId: string,
@@ -156,6 +164,7 @@ interface AppContextType {
   ) => TransferNote | null;
   transferNotes: TransferNote[];
   stockMovements: StockMovement[];
+  inventoryHistory: InventorySession[];
 
   // Sales & POS
   sales: Sale[];
@@ -357,27 +366,18 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const [transferNotes, setTransferNotes] = useState<TransferNote[]>(() => {
     const saved = localStorage.getItem(`${STORAGE_KEY_PREFIX}transfer_notes`);
-    return saved
-      ? JSON.parse(saved)
-      : [
-          {
-            id: 'tr-01',
-            transferNumber: 'TRF-2026-001',
-            sourceBoutiqueId: 'b3',
-            destinationBoutiqueId: 'b1',
-            date: '2026-11-09T08:00:00Z',
-            status: 'RECU',
-            items: [
-              { productId: 'p1', productName: 'Huile Végétale Dinor 1L', quantity: 30 },
-              { productId: 'p4', productName: 'Eau Minérale Kirène 1.5L (Pack 6)', quantity: 20 },
-            ],
-            notes: 'Réapprovisionnement début de semaine',
-            createdBy: 'Ousmane Fall',
-          },
-        ];
+    return saved ? JSON.parse(saved) : [];
   });
 
-  const [stockMovements, setStockMovements] = useState<StockMovement[]>([]);
+  const [stockMovements, setStockMovements] = useState<StockMovement[]>(() => {
+    const saved = localStorage.getItem(`${STORAGE_KEY_PREFIX}stock_movements`);
+    return saved ? JSON.parse(saved) : [];
+  });
+
+  const [inventoryHistory, setInventoryHistory] = useState<InventorySession[]>(() => {
+    const saved = localStorage.getItem(`${STORAGE_KEY_PREFIX}inventory_history`);
+    return saved ? JSON.parse(saved) : [];
+  });
 
   const [suppliers, setSuppliers] = useState<Supplier[]>(() => {
     const saved = localStorage.getItem(`${STORAGE_KEY_PREFIX}suppliers`);
@@ -447,6 +447,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   }, [transferNotes]);
 
   useEffect(() => {
+    localStorage.setItem(`${STORAGE_KEY_PREFIX}stock_movements`, JSON.stringify(stockMovements));
+  }, [stockMovements]);
+
+  useEffect(() => {
+    localStorage.setItem(`${STORAGE_KEY_PREFIX}inventory_history`, JSON.stringify(inventoryHistory));
+  }, [inventoryHistory]);
+
+  useEffect(() => {
     localStorage.setItem(`${STORAGE_KEY_PREFIX}suppliers`, JSON.stringify(suppliers));
   }, [suppliers]);
 
@@ -473,6 +481,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           email: auth.user.email,
           role: mapAuthRole(auth.user.role),
           boutiqueId: auth.user.role === 'Administrateur' ? 'all' : boutiques[0]?.id || 'b1',
+          avatarUrl: auth.user.avatarUrl,
           phone: auth.user.telephone,
           jobTitle: auth.user.role,
           isActive: true,
@@ -518,6 +527,41 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setActiveTabState('admin');
   };
 
+  const clearOperationalDemoData = (preserveProducts = false) => {
+    const keysToClear = [
+      'sales',
+      'expenses',
+      'customers',
+      'shift_closures',
+      'sales_rep_goals',
+      'transfer_notes',
+      'stock_movements',
+      'inventory_history',
+      'suppliers',
+      'purchase_orders',
+      'held_invoices',
+    ];
+    if (!preserveProducts) {
+      keysToClear.push('products');
+    }
+    keysToClear.forEach((key) => localStorage.removeItem(`${STORAGE_KEY_PREFIX}${key}`));
+
+    if (!preserveProducts) {
+      setProducts([]);
+    }
+    setSales([]);
+    setExpenses([]);
+    setCustomers([]);
+    setShiftClosures([]);
+    setSalesRepGoals([]);
+    setTransferNotes([]);
+    setStockMovements([]);
+    setInventoryHistory([]);
+    setSuppliers([]);
+    setPurchaseOrders([]);
+    setHeldInvoices([]);
+  };
+
   // Sync authenticated AuthContext user & isolated organisation into AppContext
   useEffect(() => {
     if (!auth.isAuthenticated || !auth.user || !auth.organisation) {
@@ -535,7 +579,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const targetOrg = auth.organisation;
     const targetUser = auth.user;
 
-    // Newly registered organization from Auth wizard
+    // Newly registered organization from Auth wizard: start with clean empty data
     if (auth.lastRegistration && organization.id !== targetOrg.id) {
       const reg = auth.lastRegistration;
       const firstBoutiqueId = `b-${Date.now()}`;
@@ -558,6 +602,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         loginSettings: {
           allowEmailPassword: true,
           allowPinLogin: true,
+          allowGoogleLogin: true,
           showQuickDemoProfiles: false,
           requirePinForReturns: true,
           welcomeTitle: reg.organisation.nom,
@@ -598,71 +643,74 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       setUsers([adminUser]);
       setSelectedBoutiqueId(firstBoutiqueId);
       setCurrentUserId(adminUser.id);
-      setSales([]);
-      setExpenses([]);
-      setShiftClosures([]);
-      setTransferNotes([]);
-      setPurchaseOrders([]);
-      setHeldInvoices([]);
+      clearOperationalDemoData(false);
       setIsAuthenticated(true);
       setActiveTabState('menu');
       return;
     }
 
-    // Switching to another existing organization (data isolation per org)
+    // Switching to another / newly provisioned organization (e.g. Google Sign-In): wipe demo data cleanly
     if (organization.id !== targetOrg.id) {
       const nextCurrency: CurrencyCode = targetOrg.devise || 'XAF';
+      const cityLabel = targetOrg.ville || 'Siège';
       const nextOrg: Organization = {
-        ...INITIAL_ORGANIZATION,
         id: targetOrg.id,
         name: targetOrg.nom,
         tradeName: targetOrg.nom,
         sector: targetOrg.secteur || 'Alimentation',
         country: targetOrg.pays || 'Cameroun',
-        city: targetOrg.ville || 'Douala',
-        address: targetOrg.ville || 'Douala',
-        phone: targetOrg.telephone || '+237 6 90 12 34 56',
+        city: cityLabel,
+        address: cityLabel,
+        phone: targetOrg.telephone || '',
         email: targetUser.email,
+        taxId: 'EN COURS',
+        tradeRegister: 'EN COURS',
         defaultCurrency: nextCurrency,
+        defaultVatRate: 19.25,
+        receiptFooter: `Merci pour votre confiance · ${targetOrg.nom}`,
+        allowNegativeStock: false,
+        loginSettings: {
+          allowEmailPassword: true,
+          allowPinLogin: true,
+          allowGoogleLogin: true,
+          showQuickDemoProfiles: false,
+          requirePinForReturns: true,
+          welcomeTitle: targetOrg.nom,
+          welcomeSubtitle: 'Portail unifié de caisse, gestion des stocks et pilotage multi-boutiques.',
+          sessionTimeoutMinutes: 480,
+        },
+        holdInvoiceSettings: DEFAULT_HOLD_INVOICE_SETTINGS,
+        createdAt: new Date().toISOString(),
       };
       setOrganization(nextOrg);
       setCurrency(nextCurrency);
 
-      const orgBoutiques: Boutique[] = [
-        {
-          id: `${targetOrg.id}-b1`,
-          name: `Boutique Principale ${targetOrg.ville || 'Douala'}`,
-          code: 'POS-01',
-          address: targetOrg.ville || 'Douala',
-          city: targetOrg.ville || 'Douala',
-          phone: targetOrg.telephone || '+237 6 90 12 34 56',
-          managerName: targetUser.nom,
-        },
-        {
-          id: `${targetOrg.id}-b2`,
-          name: 'Annexe Centre-Ville',
-          code: 'POS-02',
-          address: targetOrg.ville || 'Douala',
-          city: targetOrg.ville || 'Douala',
-          phone: targetOrg.telephone || '+237 6 90 12 34 56',
-          managerName: targetUser.nom,
-        },
-      ];
-      setBoutiques(orgBoutiques);
-      setSelectedBoutiqueId(mappedRole === 'DIRECTRICE' ? 'all' : orgBoutiques[0].id);
+      const primaryBoutique: Boutique = {
+        id: `${targetOrg.id}-b1`,
+        name: `Boutique Principale ${cityLabel}`,
+        code: 'POS-01',
+        address: cityLabel,
+        city: cityLabel,
+        phone: targetOrg.telephone || '',
+        managerName: targetUser.nom,
+      };
+      setBoutiques([primaryBoutique]);
+      setSelectedBoutiqueId(mappedRole === 'DIRECTRICE' ? 'all' : primaryBoutique.id);
       setUsers([
         {
           id: targetUser.id,
           name: targetUser.nom,
           email: targetUser.email,
           role: mappedRole,
-          boutiqueId: mappedRole === 'DIRECTRICE' ? 'all' : orgBoutiques[0].id,
+          boutiqueId: mappedRole === 'DIRECTRICE' ? 'all' : primaryBoutique.id,
+          avatarUrl: targetUser.avatarUrl,
           phone: targetUser.telephone,
           jobTitle: auth.user.role,
           isActive: true,
           lastLogin: new Date().toISOString(),
         },
       ]);
+      clearOperationalDemoData(false);
     } else {
       // Same org: ensure authenticated user exists in users list
       setUsers((prev) => {
@@ -670,7 +718,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         if (exists) {
           return prev.map((u) =>
             u.id === targetUser.id
-              ? { ...u, name: targetUser.nom, email: targetUser.email, role: mappedRole }
+              ? {
+                  ...u,
+                  name: targetUser.nom,
+                  email: targetUser.email,
+                  role: mappedRole,
+                  avatarUrl: targetUser.avatarUrl || u.avatarUrl,
+                }
               : u
           );
         }
@@ -682,6 +736,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             email: targetUser.email,
             role: mappedRole,
             boutiqueId: mappedRole === 'DIRECTRICE' ? 'all' : boutiques[0]?.id || 'b1',
+            avatarUrl: targetUser.avatarUrl,
             phone: targetUser.telephone,
             jobTitle: auth.user?.role,
             isActive: true,
@@ -774,27 +829,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         vatRate: payload.defaultVatRate,
         stocks: [{ boutiqueId: firstBoutiqueId, quantity: p.stocks[0]?.quantity ?? 15 }],
       }));
+      clearOperationalDemoData(true);
       setProducts(remappedProducts);
     } else {
-      setProducts([]);
+      clearOperationalDemoData(false);
     }
-
-    setSales([]);
-    setExpenses([]);
-    setShiftClosures([]);
-    setTransferNotes([]);
-    setPurchaseOrders([]);
-    setHeldInvoices([]);
-    setSalesRepGoals([
-      {
-        sellerId: adminUserId,
-        sellerName: adminUser.name,
-        boutiqueId: firstBoutiqueId,
-        month: '2026-11',
-        monthlyTarget: 1500000,
-        commissionRate: 2.0,
-      },
-    ]);
     setActiveTab('pos');
   };
 
@@ -1080,6 +1119,34 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       id: `p-${Date.now()}`,
     };
     setProducts((prev) => [newProduct, ...prev]);
+
+    const nowIso = new Date().toISOString();
+    const initMovements: StockMovement[] = (data.stocks || [])
+      .filter((s) => s.quantity > 0)
+      .map((s, idx) => {
+        const bName = boutiques.find((b) => b.id === s.boutiqueId)?.name;
+        return {
+          id: `mov-init-${Date.now()}-${idx}`,
+          productId: newProduct.id,
+          productName: newProduct.name,
+          sku: newProduct.sku,
+          boutiqueId: s.boutiqueId,
+          boutiqueName: bName,
+          direction: 'ENTREE',
+          type: 'ENTREE_STOCK',
+          quantity: s.quantity,
+          previousStock: 0,
+          newStock: s.quantity,
+          unitCost: newProduct.purchasePrice,
+          date: nowIso,
+          reference: `INIT-${newProduct.sku}`,
+          reason: 'Stock initial à la création du produit',
+          userName: currentUser.name,
+        };
+      });
+    if (initMovements.length > 0) {
+      setStockMovements((prev) => [...initMovements, ...prev]);
+    }
     return newProduct;
   };
 
@@ -1091,11 +1158,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setProducts((prev) => prev.filter((p) => p.id !== id));
   };
 
-  // Stock Adjustment / Reception / Loss
+  // Stock Adjustment / Entry / Exit / Reception / Loss
   const recordStockAdjustment = (data: {
     productId: string;
     boutiqueId: string;
-    type: 'RECEPTION_FOURNISSEUR' | 'CASSE_PERTE' | 'AJUSTEMENT_INVENTAIRE';
+    type: 'ENTREE_STOCK' | 'SORTIE_STOCK' | 'RECEPTION_FOURNISSEUR' | 'CASSE_PERTE' | 'AJUSTEMENT_INVENTAIRE';
     quantity: number;
     unitCost?: number;
     reference: string;
@@ -1103,16 +1170,36 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   }): boolean => {
     const prod = products.find((p) => p.id === data.productId);
     if (!prod) return false;
+
+    const currentQty = getProductStockInBoutique(data.productId, data.boutiqueId);
+    const isEntry = data.type === 'RECEPTION_FOURNISSEUR' || data.type === 'ENTREE_STOCK';
+    const isExit = data.type === 'CASSE_PERTE' || data.type === 'SORTIE_STOCK';
+
+    if (isExit && !organization.allowNegativeStock && data.quantity > currentQty) {
+      return false;
+    }
+
     if (!subscription.consumeOperation('STOCK_ADJUSTMENT')) {
       return false;
     }
+
+    const nextQty = isEntry
+      ? currentQty + data.quantity
+      : isExit
+      ? organization.allowNegativeStock
+        ? currentQty - data.quantity
+        : Math.max(0, currentQty - data.quantity)
+      : Math.max(0, data.quantity);
+
+    const signedDelta = nextQty - currentQty;
+    const boutiqueName = boutiques.find((b) => b.id === data.boutiqueId)?.name;
 
     setProducts((prev) =>
       prev.map((p) => {
         if (p.id !== data.productId) return p;
 
         let newPurchasePrice = p.purchasePrice;
-        if (data.type === 'RECEPTION_FOURNISSEUR' && data.unitCost && data.unitCost > 0) {
+        if (isEntry && data.unitCost && data.unitCost > 0) {
           const currentTotalStock = p.stocks.reduce((sum, s) => sum + s.quantity, 0);
           const currentValuation = currentTotalStock * p.purchasePrice;
           const incomingValuation = data.quantity * data.unitCost;
@@ -1123,23 +1210,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
               : data.unitCost;
         }
 
-        const newStocks = p.stocks.map((s) => {
-          if (s.boutiqueId === data.boutiqueId) {
-            let nextQty = s.quantity;
-            if (data.type === 'RECEPTION_FOURNISSEUR') nextQty += data.quantity;
-            else if (data.type === 'CASSE_PERTE') nextQty = Math.max(0, nextQty - data.quantity);
-            else if (data.type === 'AJUSTEMENT_INVENTAIRE') nextQty = data.quantity;
-            return { ...s, quantity: nextQty };
-          }
-          return s;
-        });
-
-        if (!newStocks.some((s) => s.boutiqueId === data.boutiqueId)) {
-          let initQty = 0;
-          if (data.type === 'RECEPTION_FOURNISSEUR') initQty = data.quantity;
-          else if (data.type === 'AJUSTEMENT_INVENTAIRE') initQty = data.quantity;
-          newStocks.push({ boutiqueId: data.boutiqueId, quantity: initQty });
-        }
+        const hasBoutique = p.stocks.some((s) => s.boutiqueId === data.boutiqueId);
+        const newStocks = hasBoutique
+          ? p.stocks.map((s) =>
+              s.boutiqueId === data.boutiqueId ? { ...s, quantity: nextQty } : s
+            )
+          : [...p.stocks, { boutiqueId: data.boutiqueId, quantity: nextQty }];
 
         return {
           ...p,
@@ -1150,19 +1226,136 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     );
 
     const movement: StockMovement = {
-      id: `mov-${Date.now()}`,
+      id: `mov-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
       productId: data.productId,
       productName: prod.name,
+      sku: prod.sku,
       boutiqueId: data.boutiqueId,
+      boutiqueName,
+      direction: signedDelta >= 0 ? 'ENTREE' : 'SORTIE',
       type: data.type,
-      quantity: data.quantity,
+      quantity: signedDelta,
+      previousStock: currentQty,
+      newStock: nextQty,
       unitCost: data.unitCost || prod.purchasePrice,
       date: new Date().toISOString(),
       reference: data.reference || 'AJUST-MANUEL',
+      reason: data.reason?.trim() || undefined,
       userName: currentUser.name,
     };
     setStockMovements((prev) => [movement, ...prev]);
     return true;
+  };
+
+  // Physical inventory session with full modification history
+  const recordInventorySession = (data: {
+    boutiqueId: string;
+    countedMap: Record<string, number>;
+    notes?: string;
+  }): InventorySession | null => {
+    if (!subscription.consumeOperation('INVENTORY_COUNT')) {
+      return null;
+    }
+
+    const nowIso = new Date().toISOString();
+    const seq = inventoryHistory.length + 1;
+    const reference = `INV-${new Date().getFullYear()}-${String(seq).padStart(3, '0')}`;
+    const boutiqueName =
+      boutiques.find((b) => b.id === data.boutiqueId)?.name || 'Boutique';
+
+    let totalTheoreticalUnits = 0;
+    let totalCountedUnits = 0;
+    let netUnitVariance = 0;
+    let netFinancialImpact = 0;
+
+    const changes: InventoryItemChange[] = [];
+    const newMovements: StockMovement[] = [];
+
+    products.forEach((p, idx) => {
+      const theo = getProductStockInBoutique(p.id, data.boutiqueId);
+      const counted = Math.max(0, data.countedMap[p.id] ?? theo);
+      const delta = counted - theo;
+      const financialImpact = delta * p.purchasePrice;
+
+      totalTheoreticalUnits += theo;
+      totalCountedUnits += counted;
+      netUnitVariance += delta;
+      netFinancialImpact += financialImpact;
+
+      if (delta !== 0) {
+        const reason = `Régularisation inventaire physique (${delta > 0 ? `+${delta}` : delta} ${p.unit})`;
+        changes.push({
+          productId: p.id,
+          productName: p.name,
+          sku: p.sku,
+          unit: p.unit,
+          previousQuantity: theo,
+          countedQuantity: counted,
+          delta,
+          unitCost: p.purchasePrice,
+          financialImpact,
+          reason,
+        });
+
+        newMovements.push({
+          id: `mov-inv-${Date.now()}-${idx}`,
+          productId: p.id,
+          productName: p.name,
+          sku: p.sku,
+          boutiqueId: data.boutiqueId,
+          boutiqueName,
+          direction: delta >= 0 ? 'ENTREE' : 'SORTIE',
+          type: 'AJUSTEMENT_INVENTAIRE',
+          quantity: delta,
+          previousStock: theo,
+          newStock: counted,
+          unitCost: p.purchasePrice,
+          date: nowIso,
+          reference,
+          reason: data.notes?.trim() ? `${reason} · ${data.notes.trim()}` : reason,
+          userName: currentUser.name,
+        });
+      }
+    });
+
+    if (changes.length > 0) {
+      setProducts((prev) =>
+        prev.map((p) => {
+          const change = changes.find((c) => c.productId === p.id);
+          if (!change) return p;
+          const hasBoutique = p.stocks.some((s) => s.boutiqueId === data.boutiqueId);
+          const newStocks = hasBoutique
+            ? p.stocks.map((s) =>
+                s.boutiqueId === data.boutiqueId
+                  ? { ...s, quantity: change.countedQuantity }
+                  : s
+              )
+            : [...p.stocks, { boutiqueId: data.boutiqueId, quantity: change.countedQuantity }];
+          return { ...p, stocks: newStocks };
+        })
+      );
+      setStockMovements((prev) => [...newMovements, ...prev]);
+    }
+
+    const session: InventorySession = {
+      id: `inv-${Date.now()}`,
+      reference,
+      boutiqueId: data.boutiqueId,
+      boutiqueName,
+      date: nowIso,
+      performedBy: currentUser.name,
+      notes: data.notes?.trim() || undefined,
+      totalProductsChecked: products.length,
+      modifiedCount: changes.length,
+      totalTheoreticalUnits,
+      totalCountedUnits,
+      netUnitVariance,
+      netFinancialImpact,
+      changes,
+    };
+
+    setInventoryHistory((prev) => [session, ...prev]);
+    return session;
   };
 
   // Inter-boutique stock transfer
@@ -1175,6 +1368,60 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     if (!subscription.consumeOperation('STOCK_TRANSFER')) {
       return null;
     }
+    const nowIso = new Date().toISOString();
+    const noteNumber = `TRF-${new Date().getFullYear()}-${String(transferNotes.length + 1).padStart(3, '0')}`;
+    const srcName = boutiques.find((b) => b.id === sourceId)?.name || 'Source';
+    const dstName = boutiques.find((b) => b.id === destId)?.name || 'Destination';
+    const transferMovements: StockMovement[] = [];
+
+    items.forEach((item, idx) => {
+      const prod = products.find((pr) => pr.id === item.productId);
+      if (!prod || item.quantity <= 0) return;
+      const srcBefore = getProductStockInBoutique(prod.id, sourceId);
+      const srcAfter = Math.max(0, srcBefore - item.quantity);
+      const dstBefore = getProductStockInBoutique(prod.id, destId);
+      const dstAfter = dstBefore + item.quantity;
+
+      transferMovements.push(
+        {
+          id: `mov-tr-out-${Date.now()}-${idx}`,
+          productId: prod.id,
+          productName: prod.name,
+          sku: prod.sku,
+          boutiqueId: sourceId,
+          boutiqueName: srcName,
+          direction: 'SORTIE',
+          type: 'TRANSFERT_SORTANT',
+          quantity: -item.quantity,
+          previousStock: srcBefore,
+          newStock: srcAfter,
+          unitCost: prod.purchasePrice,
+          date: nowIso,
+          reference: noteNumber,
+          reason: `Transfert vers ${dstName}${notes ? ` · ${notes}` : ''}`,
+          userName: currentUser.name,
+        },
+        {
+          id: `mov-tr-in-${Date.now()}-${idx}`,
+          productId: prod.id,
+          productName: prod.name,
+          sku: prod.sku,
+          boutiqueId: destId,
+          boutiqueName: dstName,
+          direction: 'ENTREE',
+          type: 'TRANSFERT_ENTRANT',
+          quantity: item.quantity,
+          previousStock: dstBefore,
+          newStock: dstAfter,
+          unitCost: prod.purchasePrice,
+          date: nowIso,
+          reference: noteNumber,
+          reason: `Réception transfert depuis ${srcName}${notes ? ` · ${notes}` : ''}`,
+          userName: currentUser.name,
+        }
+      );
+    });
+
     setProducts((prev) =>
       prev.map((prod) => {
         const transferItem = items.find((i) => i.productId === prod.id);
@@ -1198,13 +1445,16 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       })
     );
 
-    const noteNumber = `TRF-${new Date().getFullYear()}-${String(transferNotes.length + 1).padStart(3, '0')}`;
+    if (transferMovements.length > 0) {
+      setStockMovements((prev) => [...transferMovements, ...prev]);
+    }
+
     const newNote: TransferNote = {
       id: `tr-${Date.now()}`,
       transferNumber: noteNumber,
       sourceBoutiqueId: sourceId,
       destinationBoutiqueId: destId,
-      date: new Date().toISOString(),
+      date: nowIso,
       status: 'RECU',
       items: items.map((i) => {
         const p = products.find((pr) => pr.id === i.productId);
@@ -1230,6 +1480,36 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const ticketSeq = sales.length + 1;
     const ticketNumber = `TKT-${new Date().getFullYear()}-${String(ticketSeq).padStart(3, '0')}`;
     const nowIso = new Date().toISOString();
+    const boutiqueName = boutiques.find((b) => b.id === saleData.boutiqueId)?.name;
+
+    const saleMovements: StockMovement[] = [];
+    saleData.items.forEach((item, idx) => {
+      if (item.quantity === 0) return;
+      const before = getProductStockInBoutique(item.productId, saleData.boutiqueId);
+      const after = Math.max(0, before - item.quantity);
+      const isReturn = item.quantity < 0;
+      const movType: StockMovementType = isReturn ? 'RETOUR_CLIENT' : 'VENTE';
+      saleMovements.push({
+        id: `mov-${isReturn ? 'ret' : 'vte'}-${Date.now()}-${idx}`,
+        productId: item.productId,
+        productName: item.productName,
+        sku: item.sku,
+        boutiqueId: saleData.boutiqueId,
+        boutiqueName,
+        direction: isReturn ? 'ENTREE' : 'SORTIE',
+        type: movType,
+        quantity: -item.quantity, // négatif pour vente, positif pour retour
+        previousStock: before,
+        newStock: after,
+        unitCost: item.purchasePrice,
+        date: nowIso,
+        reference: ticketNumber,
+        reason: isReturn
+          ? `Retour client en caisse (${saleData.customerName || 'Client Comptoir'})`
+          : `Vente caisse (${saleData.customerName || 'Client Comptoir'})`,
+        userName: currentUser.name,
+      });
+    });
 
     const newSale: Sale = {
       ...saleData,
@@ -1263,22 +1543,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       })
     );
 
-    // Log stock movements for returned items (negative quantity in sale)
-    const returnedLines = saleData.items.filter((i) => i.quantity < 0);
-    if (returnedLines.length > 0) {
-      const returnMovements: StockMovement[] = returnedLines.map((item, idx) => ({
-        id: `mov-ret-${Date.now()}-${idx}`,
-        productId: item.productId,
-        productName: item.productName,
-        boutiqueId: saleData.boutiqueId,
-        type: 'RETOUR_CLIENT',
-        quantity: Math.abs(item.quantity),
-        unitCost: item.purchasePrice,
-        date: nowIso,
-        reference: ticketNumber,
-        userName: currentUser.name,
-      }));
-      setStockMovements((prev) => [...returnMovements, ...prev]);
+    if (saleMovements.length > 0) {
+      setStockMovements((prev) => [...saleMovements, ...prev]);
     }
 
     const creditPayment = saleData.payments.find((p) => p.method === 'CREDIT_CLIENT');
@@ -1438,18 +1704,28 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     );
 
     const nowIso = new Date().toISOString();
-    const returnMovements: StockMovement[] = itemsToReturn.map(({ item, retQty }, idx) => ({
-      id: `mov-ret-${Date.now()}-${idx}`,
-      productId: item.productId,
-      productName: item.productName,
-      boutiqueId: sale.boutiqueId,
-      type: 'RETOUR_CLIENT',
-      quantity: retQty,
-      unitCost: item.purchasePrice,
-      date: nowIso,
-      reference: sale.ticketNumber,
-      userName: currentUser.name,
-    }));
+    const boutiqueName = boutiques.find((b) => b.id === sale.boutiqueId)?.name;
+    const returnMovements: StockMovement[] = itemsToReturn.map(({ item, retQty }, idx) => {
+      const before = getProductStockInBoutique(item.productId, sale.boutiqueId);
+      return {
+        id: `mov-ret-${Date.now()}-${idx}`,
+        productId: item.productId,
+        productName: item.productName,
+        sku: item.sku,
+        boutiqueId: sale.boutiqueId,
+        boutiqueName,
+        direction: 'ENTREE',
+        type: 'RETOUR_CLIENT',
+        quantity: retQty,
+        previousStock: before,
+        newStock: before + retQty,
+        unitCost: item.purchasePrice,
+        date: nowIso,
+        reference: sale.ticketNumber,
+        reason: reason || `Retour ticket ${sale.ticketNumber}`,
+        userName: currentUser.name,
+      };
+    });
     setStockMovements((prev) => [...returnMovements, ...prev]);
 
     if (isFullReturn) {
@@ -1697,18 +1973,28 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     );
 
     const nowIso = new Date().toISOString();
-    const newMovements: StockMovement[] = items.map((item, idx) => ({
-      id: `mov-ach-${Date.now()}-${idx}`,
-      productId: item.productId,
-      productName: item.productName,
-      boutiqueId,
-      type: 'RECEPTION_FOURNISSEUR',
-      quantity: item.quantity,
-      unitCost: item.unitCost,
-      date: nowIso,
-      reference,
-      userName: currentUser.name,
-    }));
+    const boutiqueName = boutiques.find((b) => b.id === boutiqueId)?.name;
+    const newMovements: StockMovement[] = items.map((item, idx) => {
+      const before = getProductStockInBoutique(item.productId, boutiqueId);
+      return {
+        id: `mov-ach-${Date.now()}-${idx}`,
+        productId: item.productId,
+        productName: item.productName,
+        sku: item.sku,
+        boutiqueId,
+        boutiqueName,
+        direction: 'ENTREE',
+        type: 'RECEPTION_FOURNISSEUR',
+        quantity: item.quantity,
+        previousStock: before,
+        newStock: before + item.quantity,
+        unitCost: item.unitCost,
+        date: nowIso,
+        reference,
+        reason: `Réception commande fournisseur ${reference}`,
+        userName: currentUser.name,
+      };
+    });
     setStockMovements((prev) => [...newMovements, ...prev]);
   };
 
@@ -1916,6 +2202,35 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const deletePurchaseOrder = (orderId: string, revertStock = false) => {
     const order = purchaseOrders.find((po) => po.id === orderId);
     if (order && revertStock && order.status === 'RECU') {
+      const nowIso = new Date().toISOString();
+      const boutiqueName = boutiques.find((b) => b.id === order.boutiqueId)?.name;
+      const revertMovements: StockMovement[] = order.items
+        .filter((i) => i.quantity > 0)
+        .map((item, idx) => {
+          const before = getProductStockInBoutique(item.productId, order.boutiqueId);
+          return {
+            id: `mov-annul-${Date.now()}-${idx}`,
+            productId: item.productId,
+            productName: item.productName,
+            sku: item.sku,
+            boutiqueId: order.boutiqueId,
+            boutiqueName,
+            direction: 'SORTIE',
+            type: 'SORTIE_STOCK',
+            quantity: -item.quantity,
+            previousStock: before,
+            newStock: Math.max(0, before - item.quantity),
+            unitCost: item.unitCost,
+            date: nowIso,
+            reference: order.orderNumber,
+            reason: `Annulation réception commande ${order.orderNumber}`,
+            userName: currentUser.name,
+          };
+        });
+      if (revertMovements.length > 0) {
+        setStockMovements((prev) => [...revertMovements, ...prev]);
+      }
+
       setProducts((prev) =>
         prev.map((p) => {
           const item = order.items.find((i) => i.productId === p.id);
@@ -1947,6 +2262,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     shiftClosures,
     salesRepGoals,
     transferNotes,
+    stockMovements,
+    inventoryHistory,
     suppliers,
     purchaseOrders,
   });
@@ -1983,6 +2300,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       setSalesRepGoals(snap.salesRepGoals as SalesRepGoal[]);
     if (Array.isArray(snap.transferNotes))
       setTransferNotes(snap.transferNotes as TransferNote[]);
+    if (Array.isArray(snap.stockMovements))
+      setStockMovements(snap.stockMovements as StockMovement[]);
+    if (Array.isArray(snap.inventoryHistory))
+      setInventoryHistory(snap.inventoryHistory as InventorySession[]);
     if (Array.isArray(snap.suppliers)) setSuppliers(snap.suppliers as Supplier[]);
     if (Array.isArray(snap.purchaseOrders))
       setPurchaseOrders(snap.purchaseOrders as PurchaseOrder[]);
@@ -2001,6 +2322,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     localStorage.removeItem(`${STORAGE_KEY_PREFIX}shift_closures`);
     localStorage.removeItem(`${STORAGE_KEY_PREFIX}sales_rep_goals`);
     localStorage.removeItem(`${STORAGE_KEY_PREFIX}transfer_notes`);
+    localStorage.removeItem(`${STORAGE_KEY_PREFIX}stock_movements`);
+    localStorage.removeItem(`${STORAGE_KEY_PREFIX}inventory_history`);
     localStorage.removeItem(`${STORAGE_KEY_PREFIX}suppliers`);
     localStorage.removeItem(`${STORAGE_KEY_PREFIX}purchase_orders`);
     localStorage.removeItem(`${STORAGE_KEY_PREFIX}held_invoices`);
@@ -2033,6 +2356,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setCustomers(INITIAL_CUSTOMERS);
     setShiftClosures(INITIAL_SHIFT_CLOSURES);
     setSalesRepGoals(INITIAL_SALES_REP_GOALS);
+    setTransferNotes([]);
+    setStockMovements([]);
+    setInventoryHistory([]);
     setSuppliers(INITIAL_SUPPLIERS);
     setPurchaseOrders(INITIAL_PURCHASE_ORDERS);
     setHeldInvoices([]);
@@ -2077,9 +2403,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         deleteProduct,
         getProductStockInBoutique,
         recordStockAdjustment,
+        recordInventorySession,
         transferStock,
         transferNotes,
         stockMovements,
+        inventoryHistory,
         sales,
         recordSale,
         processReturn,

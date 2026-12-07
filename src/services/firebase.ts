@@ -1,5 +1,12 @@
 import { getApp, getApps, initializeApp } from 'firebase/app';
-import { GoogleAuthProvider, getAuth } from 'firebase/auth';
+import {
+  GoogleAuthProvider,
+  User as FirebaseUser,
+  browserLocalPersistence,
+  getAuth,
+  setPersistence,
+  signInWithPopup,
+} from 'firebase/auth';
 import { doc, getDocFromServer, getFirestore } from 'firebase/firestore';
 import firebaseConfig from '../../firebase-applet-config.json';
 
@@ -22,7 +29,20 @@ export const DRIVE_SCOPES = [
 export const firebaseApp = getApps().length ? getApp() : initializeApp(firebaseConfig);
 export const db = getFirestore(firebaseApp, firebaseConfig.firestoreDatabaseId);
 export const auth = getAuth(firebaseApp);
+auth.languageCode = 'fr';
+void setPersistence(auth, browserLocalPersistence).catch(() => {
+  // Fallback to default persistence if storage is restricted
+});
 
+// Standard Google Sign-In provider (no restricted Drive scopes)
+export const googleAuthProvider = new GoogleAuthProvider();
+googleAuthProvider.addScope('email');
+googleAuthProvider.addScope('profile');
+googleAuthProvider.setCustomParameters({
+  prompt: 'select_account',
+});
+
+// Extended Google provider with Drive scopes (used strictly for Google Drive access)
 export const googleProvider = new GoogleAuthProvider();
 DRIVE_SCOPES.forEach((scope) => {
   googleProvider.addScope(scope);
@@ -30,6 +50,50 @@ DRIVE_SCOPES.forEach((scope) => {
 googleProvider.setCustomParameters({
   prompt: 'select_account',
 });
+
+export function formatFirebaseAuthError(error: unknown): string {
+  const code =
+    typeof error === 'object' && error !== null && 'code' in error
+      ? String((error as { code?: unknown }).code || '')
+      : '';
+  const rawMessage = error instanceof Error ? error.message : String(error || '');
+
+  switch (code) {
+    case 'auth/popup-blocked':
+      return 'La fenêtre de connexion Google a été bloquée par votre navigateur. Autorisez les fenêtres pop-up pour ce site puis réessayez.';
+    case 'auth/popup-closed-by-user':
+    case 'auth/cancelled-popup-request':
+      return 'La fenêtre de connexion Google a été fermée avant la fin de l’authentification.';
+    case 'auth/unauthorized-domain':
+      return `Ce domaine (${typeof window !== 'undefined' ? window.location.hostname : ''}) n’est pas encore autorisé dans Firebase Auth → Settings → Authorized domains.`;
+    case 'auth/operation-not-allowed':
+      return 'La connexion Google n’est pas activée dans Firebase Authentication → Sign-in method.';
+    case 'auth/account-exists-with-different-credential':
+      return 'Un compte existe déjà avec cette adresse e-mail via une autre méthode de connexion.';
+    case 'auth/user-disabled':
+      return 'Ce compte Google a été désactivé dans Firebase Authentication.';
+    case 'auth/network-request-failed':
+      return 'Impossible de joindre les serveurs Google. Vérifiez votre connexion Internet.';
+    default:
+      return rawMessage || 'Impossible de finaliser la connexion avec Google.';
+  }
+}
+
+export async function googleAccountSignIn(): Promise<{
+  user: FirebaseUser;
+  accessToken: string | null;
+}> {
+  try {
+    const result = await signInWithPopup(auth, googleAuthProvider);
+    const credential = GoogleAuthProvider.credentialFromResult(result);
+    return {
+      user: result.user,
+      accessToken: credential?.accessToken ?? null,
+    };
+  } catch (error) {
+    throw new Error(formatFirebaseAuthError(error));
+  }
+}
 
 export enum OperationType {
   CREATE = 'create',

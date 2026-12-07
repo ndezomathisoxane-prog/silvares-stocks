@@ -3,11 +3,26 @@
 @layer base {
   :root {
     font-family: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
-    --brand-primary: #10b981;
-    --brand-primary-hover: #34d399;
-    --brand-primary-contrast: #020617;
-    --brand-secondary: #0ea5e9;
-    --brand-secondary-soft: rgba(14, 165, 233, 0.14);
+    --brand-primary: #f97316;
+    --brand-primary-hover: #fb923c;
+    --brand-primary-contrast: #060608;
+    --brand-secondary: #ffffff;
+    --brand-secondary-soft: rgba(249, 115, 22, 0.14);
+    --color-slate-950: #060608;
+    --color-slate-900: #101014;
+    --color-slate-800: #1b1b21;
+    --color-slate-700: #2b2b33;
+    --color-slate-600: #3f3f46;
+    --color-slate-500: #71717a;
+    --color-slate-400: #a1a1aa;
+    --color-slate-300: #e4e4e7;
+    --color-slate-200: #f4f4f5;
+    --color-slate-100: #ffffff;
+    --color-emerald-500: #f97316;
+    --color-emerald-400: #fb923c;
+    --color-emerald-300: #fdba74;
+    --color-emerald-600: #ea580c;
+    --color-emerald-950: #231006;
   }
 
   body {
@@ -30,9 +45,17 @@
     font-family: 'JetBrains Mono', ui-monospace, monospace;
     font-feature-settings: "tnum" 1;
   }
+
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after {
+      animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.01ms !important;
+    }
+  }
 }
 
-/* Custom subtle scrollbar */
+/* Custom subtle noir scrollbar */
 ::-webkit-scrollbar {
   width: 6px;
   height: 6px;
@@ -41,11 +64,11 @@
   background: transparent;
 }
 ::-webkit-scrollbar-thumb {
-  background: rgba(148, 163, 184, 0.2);
+  background: rgba(255, 255, 255, 0.16);
   border-radius: 9999px;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(148, 163, 184, 0.4);
+  background: rgba(249, 115, 22, 0.55);
 }
 
 /* Official Google Sign-In Button Styling */

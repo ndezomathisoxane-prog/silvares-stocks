@@ -293,7 +293,7 @@ export const AnalyticsScreen: React.FC = () => {
       if (!ctx) return null;
 
       ctx.scale(scale, scale);
-      ctx.fillStyle = '#0f172a';
+      ctx.fillStyle = '#101014';
       ctx.fillRect(0, 0, width, height);
       ctx.drawImage(img, 0, 0, width, height);
 
@@ -809,47 +809,47 @@ export const AnalyticsScreen: React.FC = () => {
           </div>
         </div>
 
-        <div className="p-4 bg-slate-900 border border-slate-800 rounded-xl">
+        <div className="p-4 bg-slate-900 border border-white/10 rounded-xl">
           <div className="flex items-center justify-between text-slate-400 text-xs mb-1">
             <span>Marge Brute Réalisée</span>
-            <Award className="w-4 h-4 text-cyan-400" />
+            <Award className="w-4 h-4 text-white" />
           </div>
-          <div className="text-xl font-extrabold font-mono text-cyan-400 tabular-nums">
+          <div className="text-xl font-extrabold font-mono text-white tabular-nums">
             {formatMoney(totalGrossMargin)}
           </div>
           <div className="text-[10px] text-slate-400 mt-1">
-            Taux de marge : <strong className="text-cyan-300 font-mono">{grossMarginRate.toFixed(1)}%</strong>
+            Taux de marge : <strong className="text-emerald-400 font-mono">{grossMarginRate.toFixed(1)}%</strong>
           </div>
         </div>
 
-        <div className="p-4 bg-slate-900 border border-slate-800 rounded-xl">
+        <div className="p-4 bg-slate-900 border border-white/10 rounded-xl">
           <div className="flex items-center justify-between text-slate-400 text-xs mb-1">
             <span>Panier Moyen</span>
-            <ShoppingBag className="w-4 h-4 text-purple-400" />
+            <ShoppingBag className="w-4 h-4 text-emerald-400" />
           </div>
-          <div className="text-xl font-extrabold font-mono text-purple-400 tabular-nums">
+          <div className="text-xl font-extrabold font-mono text-white tabular-nums">
             {formatMoney(averageBasket)}
           </div>
           <div className="text-[10px] text-slate-400 mt-1">Par passage en caisse</div>
         </div>
 
-        <div className="p-4 bg-slate-900 border border-slate-800 rounded-xl">
+        <div className="p-4 bg-slate-900 border border-white/10 rounded-xl">
           <div className="flex items-center justify-between text-slate-400 text-xs mb-1">
             <span>Rotation de Stock</span>
-            <RotateCw className="w-4 h-4 text-amber-400" />
+            <RotateCw className="w-4 h-4 text-emerald-400" />
           </div>
-          <div className="text-xl font-extrabold font-mono text-amber-400 tabular-nums">
+          <div className="text-xl font-extrabold font-mono text-emerald-400 tabular-nums">
             {stockTurnoverRate}x
           </div>
           <div className="text-[10px] text-slate-400 mt-1">CAMV / Valeur Stock Moyen</div>
         </div>
 
-        <div className="p-4 bg-slate-900 border border-slate-800 rounded-xl col-span-2 sm:col-span-1">
+        <div className="p-4 bg-slate-900 border border-white/10 rounded-xl col-span-2 sm:col-span-1">
           <div className="flex items-center justify-between text-slate-400 text-xs mb-1">
             <span>Valorisation Stock Actuel</span>
-            <Store className="w-4 h-4 text-emerald-400" />
+            <Store className="w-4 h-4 text-white" />
           </div>
-          <div className="text-xl font-extrabold font-mono text-emerald-300 tabular-nums">
+          <div className="text-xl font-extrabold font-mono text-white tabular-nums">
             {formatMoney(totalCurrentStockValuation)}
           </div>
           <div className="text-[10px] text-slate-400 mt-1">Capital immobilisé en rayon</div>
@@ -891,7 +891,7 @@ export const AnalyticsScreen: React.FC = () => {
               onClick={() => setChartMetric('units')}
               className={`px-3 py-1 rounded-md text-[11px] font-medium transition-colors whitespace-nowrap ${
                 chartMetric === 'units'
-                  ? 'bg-cyan-500 text-slate-950 font-bold'
+                  ? 'bg-white text-slate-950 font-bold'
                   : 'text-slate-400 hover:text-white'
               }`}
             >
@@ -906,17 +906,17 @@ export const AnalyticsScreen: React.FC = () => {
               data={dailySalesData}
               margin={{ top: 10, right: 20, left: 10, bottom: 5 }}
             >
-              <CartesianGrid strokeDasharray="3 3" stroke="#1e293b" vertical={false} />
+              <CartesianGrid strokeDasharray="3 3" stroke="#26262e" vertical={false} />
               <XAxis
                 dataKey="label"
-                stroke="#64748b"
-                tick={{ fill: '#94a3b8', fontSize: 11 }}
-                axisLine={{ stroke: '#334155' }}
+                stroke="#71717a"
+                tick={{ fill: '#a1a1aa', fontSize: 11 }}
+                axisLine={{ stroke: '#3f3f46' }}
                 tickLine={false}
               />
               <YAxis
-                stroke="#64748b"
-                tick={{ fill: '#94a3b8', fontSize: 11 }}
+                stroke="#71717a"
+                tick={{ fill: '#a1a1aa', fontSize: 11 }}
                 axisLine={false}
                 tickLine={false}
                 width={chartMetric === 'revenue' ? 78 : 42}
@@ -933,7 +933,7 @@ export const AnalyticsScreen: React.FC = () => {
                   if (!active || !payload || payload.length === 0) return null;
                   const point = payload[0].payload;
                   return (
-                    <div className="bg-slate-950 border border-slate-700 rounded-lg p-3 shadow-xl text-xs space-y-1">
+                    <div className="bg-slate-950 border border-white/15 rounded-lg p-3 shadow-xl text-xs space-y-1">
                       <div className="font-semibold text-white capitalize">{point.fullDate}</div>
                       <div className="flex items-center justify-between gap-4">
                         <span className="text-slate-400">Chiffre d'affaires :</span>
@@ -943,13 +943,13 @@ export const AnalyticsScreen: React.FC = () => {
                       </div>
                       <div className="flex items-center justify-between gap-4">
                         <span className="text-slate-400">Articles vendus :</span>
-                        <span className="font-mono font-semibold text-cyan-400 tabular-nums">
+                        <span className="font-mono font-semibold text-white tabular-nums">
                           {point.units} unités
                         </span>
                       </div>
                       <div className="flex items-center justify-between gap-4">
                         <span className="text-slate-400">Transactions :</span>
-                        <span className="font-mono text-slate-200 tabular-nums">
+                        <span className="font-mono text-slate-300 tabular-nums">
                           {point.tickets} ticket(s)
                         </span>
                       </div>
@@ -962,10 +962,10 @@ export const AnalyticsScreen: React.FC = () => {
                   type="monotone"
                   dataKey="revenue"
                   name="Chiffre d'affaires"
-                  stroke="#10b981"
+                  stroke="#f97316"
                   strokeWidth={2.5}
-                  dot={{ r: 4, fill: '#10b981', stroke: '#0f172a', strokeWidth: 2 }}
-                  activeDot={{ r: 6, fill: '#34d399', stroke: '#0f172a', strokeWidth: 2 }}
+                  dot={{ r: 4, fill: '#f97316', stroke: '#101014', strokeWidth: 2 }}
+                  activeDot={{ r: 6, fill: '#fb923c', stroke: '#ffffff', strokeWidth: 2 }}
                 />
               ) : (
                 <>
@@ -973,19 +973,19 @@ export const AnalyticsScreen: React.FC = () => {
                     type="monotone"
                     dataKey="units"
                     name="Articles vendus"
-                    stroke="#06b6d4"
+                    stroke="#ffffff"
                     strokeWidth={2.5}
-                    dot={{ r: 4, fill: '#06b6d4', stroke: '#0f172a', strokeWidth: 2 }}
-                    activeDot={{ r: 6, fill: '#22d3ee', stroke: '#0f172a', strokeWidth: 2 }}
+                    dot={{ r: 4, fill: '#ffffff', stroke: '#101014', strokeWidth: 2 }}
+                    activeDot={{ r: 6, fill: '#ffffff', stroke: '#f97316', strokeWidth: 2 }}
                   />
                   <Line
                     type="monotone"
                     dataKey="tickets"
                     name="Tickets"
-                    stroke="#a855f7"
+                    stroke="#f97316"
                     strokeWidth={2}
-                    dot={{ r: 3.5, fill: '#a855f7', stroke: '#0f172a', strokeWidth: 2 }}
-                    activeDot={{ r: 5, fill: '#c084fc', stroke: '#0f172a', strokeWidth: 2 }}
+                    dot={{ r: 3.5, fill: '#f97316', stroke: '#101014', strokeWidth: 2 }}
+                    activeDot={{ r: 5, fill: '#fb923c', stroke: '#101014', strokeWidth: 2 }}
                   />
                 </>
               )}
@@ -1010,10 +1010,10 @@ export const AnalyticsScreen: React.FC = () => {
           <div className="space-y-3 pt-1">
             {[
               { key: 'ESPECES', label: 'Espèces (Cash en Caisse)', color: 'bg-emerald-500', textCol: 'text-emerald-400' },
-              { key: 'WAVE', label: 'Wave Sénégal (Mobile Money)', color: 'bg-cyan-500', textCol: 'text-cyan-400' },
-              { key: 'ORANGE_MONEY', label: 'Orange Money & MoMo', color: 'bg-orange-500', textCol: 'text-orange-400' },
-              { key: 'CARTE_BANCAIRE', label: 'Cartes Bancaires (TPE)', color: 'bg-purple-500', textCol: 'text-purple-400' },
-              { key: 'CREDIT_CLIENT', label: 'Ventes à Crédit (Compte Client)', color: 'bg-amber-500', textCol: 'text-amber-400' },
+              { key: 'WAVE', label: 'Wave Sénégal (Mobile Money)', color: 'bg-white', textCol: 'text-white' },
+              { key: 'ORANGE_MONEY', label: 'Orange Money & MoMo', color: 'bg-orange-400', textCol: 'text-orange-400' },
+              { key: 'CARTE_BANCAIRE', label: 'Cartes Bancaires (TPE)', color: 'bg-zinc-400', textCol: 'text-zinc-300' },
+              { key: 'CREDIT_CLIENT', label: 'Ventes à Crédit (Compte Client)', color: 'bg-zinc-600', textCol: 'text-zinc-400' },
             ].map((method) => {
               const amount = paymentMethodTotals[method.key] || 0;
               const pct = totalRevenue > 0 ? (amount / totalRevenue) * 100 : 0;
@@ -1080,7 +1080,7 @@ export const AnalyticsScreen: React.FC = () => {
                   <div className="grid grid-cols-3 gap-2 pt-1 text-xs font-mono text-slate-300 border-t border-slate-700/40 text-center">
                     <div>
                       <span className="text-[10px] text-slate-500 block">Marge Brute</span>
-                      <span className="font-bold text-cyan-400">{formatMoney(bp.margin)}</span>
+                      <span className="font-bold text-white">{formatMoney(bp.margin)}</span>
                     </div>
                     <div>
                       <span className="text-[10px] text-slate-500 block">Taux Marge</span>
@@ -1088,7 +1088,7 @@ export const AnalyticsScreen: React.FC = () => {
                     </div>
                     <div>
                       <span className="text-[10px] text-slate-500 block">Panier Moyen</span>
-                      <span className="font-semibold text-purple-400">{formatMoney(bp.averageBasket)}</span>
+                      <span className="font-semibold text-emerald-400">{formatMoney(bp.averageBasket)}</span>
                     </div>
                   </div>
                 </div>
@@ -1140,7 +1140,7 @@ export const AnalyticsScreen: React.FC = () => {
                     <td className="py-2 px-3 text-right font-mono font-bold text-emerald-400 tabular-nums">
                       {formatMoney(prod.revenue)}
                     </td>
-                    <td className="py-2 px-3 text-right font-mono text-cyan-400 tabular-nums">
+                    <td className="py-2 px-3 text-right font-mono text-white tabular-nums">
                       {formatMoney(prod.grossMargin)}
                     </td>
                     <td className="py-2 px-3 text-right">

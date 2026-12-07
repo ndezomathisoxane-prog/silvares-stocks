@@ -11,7 +11,7 @@ import { useSubscription } from '../../context/SubscriptionContext';
 import { SubscriptionCheckoutForm } from '../subscription/SubscriptionModal';
 
 export const SubscriptionPanel: React.FC = () => {
-  const { status, isLoading, refreshStatus } = useSubscription();
+  const { status, isLoading, refreshStatus, autoActivatedNotice } = useSubscription();
 
   const isPro = status.plan === 'ANNUAL_PRO';
   const usagePct = Math.min(100, Math.round((status.operationsUsed / status.freeLimit) * 100));
@@ -133,6 +133,12 @@ export const SubscriptionPanel: React.FC = () => {
         <div className="bg-slate-900 border border-slate-800 rounded-xl p-6 space-y-5">
           {isPro ? (
             <div className="space-y-4">
+              {autoActivatedNotice && (
+                <div className="p-3 rounded-lg bg-emerald-950/40 border border-emerald-500/40 text-xs text-emerald-300 flex items-center gap-2">
+                  <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+                  <span>{autoActivatedNotice}</span>
+                </div>
+              )}
               <div className="p-5 rounded-xl bg-emerald-950/30 border border-emerald-500/40 flex items-start gap-3">
                 <CheckCircle2 className="w-6 h-6 text-emerald-400 shrink-0 mt-0.5" />
                 <div>

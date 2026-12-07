@@ -40,6 +40,7 @@ export const INITIAL_ORGANIZATION: Organization = {
   loginSettings: {
     allowEmailPassword: true,
     allowPinLogin: true,
+    allowGoogleLogin: true,
     showQuickDemoProfiles: false,
     requirePinForReturns: true,
     welcomeTitle: 'Espace de Gestion Multi-Boutiques',

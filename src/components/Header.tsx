@@ -91,7 +91,7 @@ export const Header: React.FC = () => {
   };
 
   return (
-    <header className="sticky top-0 z-40 bg-slate-900 border-b border-slate-800 text-slate-100">
+    <header className="sticky top-0 z-40 bg-slate-950/95 backdrop-blur-md border-b border-white/10 text-slate-100">
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-4 sm:gap-8">
         
         {/* Zone 1: Brand wordmark + quiet active section indicator */}
@@ -107,7 +107,7 @@ export const Header: React.FC = () => {
                 src={brand.logo.imageUrl}
                 alt={brand.logo.altText}
                 referrerPolicy="no-referrer"
-                className="w-8 h-8 rounded-lg object-contain border border-slate-800 bg-slate-950 p-0.5 shrink-0"
+                className="w-8 h-8 rounded-lg object-contain border border-white/15 bg-white p-0.5 shrink-0"
               />
             ) : (
               <div
@@ -128,7 +128,7 @@ export const Header: React.FC = () => {
           {activeTab !== 'menu' && (
             <div className="hidden sm:flex items-center gap-2 text-xs text-slate-400 min-w-0">
               <span aria-hidden="true">/</span>
-              <span className="font-medium text-slate-200 truncate">{tabTitles[activeTab]}</span>
+              <span className="font-semibold text-white truncate">{tabTitles[activeTab]}</span>
             </div>
           )}
         </div>
@@ -138,10 +138,10 @@ export const Header: React.FC = () => {
           <button
             type="button"
             onClick={() => setActiveTab('menu')}
-            className={`flex items-center gap-2 px-3.5 py-1.5 text-xs sm:text-sm font-semibold rounded-lg transition-colors whitespace-nowrap shrink-0 ${
+            className={`flex items-center gap-2 px-3.5 py-1.5 text-xs sm:text-sm font-bold rounded-lg transition-colors whitespace-nowrap shrink-0 ${
               activeTab === 'menu'
-                ? 'bg-emerald-500/15 text-emerald-400 border border-emerald-500/30'
-                : 'bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700'
+                ? 'bg-white text-slate-950 border border-white shadow-sm'
+                : 'bg-slate-900 hover:bg-slate-800 text-white border border-white/15'
             }`}
           >
             <LayoutGrid className="w-4 h-4" />
@@ -253,9 +253,18 @@ export const Header: React.FC = () => {
               className="flex items-center gap-2 pl-2 pr-2.5 py-1.5 bg-slate-800 hover:bg-slate-700/80 border border-slate-700 rounded-lg text-xs font-medium text-slate-200 transition-colors whitespace-nowrap"
               title="Mon profil et gestion du compte"
             >
-              <div className="w-5 h-5 rounded-full bg-slate-700 text-emerald-400 font-bold flex items-center justify-center text-[11px]">
-                {currentUser.name.charAt(0)}
-              </div>
+              {currentUser.avatarUrl ? (
+                <img
+                  src={currentUser.avatarUrl}
+                  alt={currentUser.name}
+                  referrerPolicy="no-referrer"
+                  className="w-5 h-5 rounded-full object-cover border border-slate-600"
+                />
+              ) : (
+                <div className="w-5 h-5 rounded-full bg-slate-700 text-emerald-400 font-bold flex items-center justify-center text-[11px]">
+                  {currentUser.name.charAt(0)}
+                </div>
+              )}
               <span className="hidden sm:inline font-medium max-w-[110px] truncate">{currentUser.name}</span>
               <span className="text-[10px] font-mono text-emerald-400 font-semibold">
                 {currentUser.role}
@@ -289,7 +298,7 @@ export const Header: React.FC = () => {
                       }}
                       className="w-full text-left px-3.5 py-2 text-xs text-slate-200 hover:bg-slate-800 flex items-center gap-2"
                     >
-                      <Shield className="w-3.5 h-3.5 text-cyan-400" />
+                      <Shield className="w-3.5 h-3.5 text-white" />
                       <span>Gestion Profils Utilisateurs</span>
                     </button>
                     <button
@@ -299,7 +308,7 @@ export const Header: React.FC = () => {
                       }}
                       className="w-full text-left px-3.5 py-2 text-xs text-slate-200 hover:bg-slate-800 flex items-center gap-2"
                     >
-                      <Building2 className="w-3.5 h-3.5 text-amber-400" />
+                      <Building2 className="w-3.5 h-3.5 text-emerald-400" />
                       <span>Configuration Organisation</span>
                     </button>
                     <button
@@ -309,7 +318,7 @@ export const Header: React.FC = () => {
                       }}
                       className="w-full text-left px-3.5 py-2 text-xs text-slate-200 hover:bg-slate-800 flex items-center gap-2"
                     >
-                      <KeyRound className="w-3.5 h-3.5 text-purple-400" />
+                      <KeyRound className="w-3.5 h-3.5 text-white" />
                       <span>Marque Blanche, Thème &amp; Connexion</span>
                     </button>
                     <button
@@ -319,7 +328,7 @@ export const Header: React.FC = () => {
                       }}
                       className="w-full text-left px-3.5 py-2 text-xs text-slate-200 hover:bg-slate-800 flex items-center gap-2"
                     >
-                      <HardDrive className="w-3.5 h-3.5 text-sky-400" />
+                      <HardDrive className="w-3.5 h-3.5 text-emerald-400" />
                       <span>Google Drive &amp; Sauvegardes</span>
                     </button>
                     <button
@@ -329,7 +338,7 @@ export const Header: React.FC = () => {
                       }}
                       className="w-full text-left px-3.5 py-2 text-xs text-slate-200 hover:bg-slate-800 flex items-center gap-2"
                     >
-                      <Database className="w-3.5 h-3.5 text-emerald-400" />
+                      <Database className="w-3.5 h-3.5 text-white" />
                       <span>Cloud Firestore &amp; Firebase</span>
                     </button>
                     <button

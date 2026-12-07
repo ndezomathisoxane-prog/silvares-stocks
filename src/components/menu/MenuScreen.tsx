@@ -108,16 +108,16 @@ export const MenuScreen: React.FC = () => {
         key={mod.id}
         type="button"
         onClick={() => setActiveTab(mod.id)}
-        className="group bg-slate-900 border border-slate-800 hover:border-emerald-500/50 hover:bg-slate-900/90 rounded-xl p-5 text-left transition-all flex items-center justify-between gap-4 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500"
+        className="group bg-slate-900 border border-white/10 hover:border-emerald-500/70 hover:bg-slate-900 rounded-xl p-5 text-left transition-all flex items-center justify-between gap-4 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500"
       >
         <div className="flex items-center gap-4 min-w-0">
-          <div className="w-11 h-11 rounded-lg bg-slate-800 border border-slate-700 text-emerald-400 group-hover:bg-emerald-500 group-hover:text-slate-950 group-hover:border-emerald-400 flex items-center justify-center transition-colors shrink-0">
+          <div className="w-11 h-11 rounded-lg bg-white border border-white text-slate-950 group-hover:bg-emerald-500 group-hover:text-slate-950 group-hover:border-emerald-400 flex items-center justify-center transition-colors shrink-0">
             <Icon className="w-5 h-5" />
           </div>
           <h2 className="text-base font-bold text-white truncate">{mod.title}</h2>
         </div>
 
-        <ArrowRight className="w-4 h-4 text-slate-500 group-hover:text-emerald-400 group-hover:translate-x-0.5 transition-all shrink-0" />
+        <ArrowRight className="w-4 h-4 text-slate-400 group-hover:text-emerald-400 group-hover:translate-x-0.5 transition-all shrink-0" />
       </button>
     );
   };
@@ -125,28 +125,28 @@ export const MenuScreen: React.FC = () => {
   return (
     <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-8">
       {/* Workspace Header & Currency Preference */}
-      <div className="flex flex-wrap items-end justify-between gap-4 pb-6 border-b border-slate-800/80">
+      <div className="flex flex-wrap items-end justify-between gap-4 pb-6 border-b border-white/10">
         <div className="space-y-1.5">
           <h1 className="text-2xl font-extrabold tracking-tight text-white [text-wrap:balance]">
             Menu Principal
           </h1>
           <div className="flex flex-wrap items-center gap-2 text-xs text-slate-400">
-            <span className="font-semibold text-slate-200">{currentUser.name}</span>
+            <span className="font-semibold text-white">{currentUser.name}</span>
             <span aria-hidden="true">·</span>
-            <span className="text-emerald-400 font-medium">{ROLE_DISPLAY[currentUser.role]}</span>
+            <span className="text-emerald-400 font-semibold">{ROLE_DISPLAY[currentUser.role]}</span>
             <span aria-hidden="true">·</span>
             <span>{organization.tradeName}</span>
             <span aria-hidden="true">·</span>
             <span>{scopeLabel}</span>
             <span aria-hidden="true">·</span>
-            <span className="text-slate-500">{brand.appName}</span>
+            <span className="text-slate-400">{brand.appName}</span>
           </div>
         </div>
 
         {/* Currency Switcher */}
         <div className="flex items-center gap-2.5">
           <span className="text-xs text-slate-400">Devise :</span>
-          <div className="flex items-center bg-slate-900 border border-slate-800 rounded-lg p-1">
+          <div className="flex items-center bg-slate-900 border border-white/10 rounded-lg p-1">
             {(['XAF', 'XOF', 'EUR', 'USD'] as CurrencyCode[]).map((cur) => (
               <button
                 key={cur}
@@ -155,7 +155,7 @@ export const MenuScreen: React.FC = () => {
                 className={`px-3 py-1 rounded-md font-mono text-xs font-semibold transition-colors whitespace-nowrap ${
                   currency === cur
                     ? 'bg-emerald-500 text-slate-950 font-bold'
-                    : 'text-slate-400 hover:text-white'
+                    : 'text-slate-300 hover:text-white'
                 }`}
               >
                 {cur}

@@ -9,9 +9,10 @@ import {
   RegisterOrganizationPayload,
 } from '../services/authService';
 import {
-  googleDriveSignIn,
-  googleDriveSignOut,
-} from '../services/googleDriveService';
+  formatFirebaseAuthError,
+  googleAccountSignIn,
+} from '../services/firebase';
+import { googleDriveSignOut } from '../services/googleDriveService';
 import { ensureUserProfilesInFirestore } from '../services/firestoreSyncService';
 import { isValidJwtToken } from '../utils/authValidation';
 
@@ -209,9 +210,14 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const loginWithGoogle: AuthContextType['loginWithGoogle'] = async () => {
     setIsLoading(true);
     try {
-      const { user: fbUser } = await googleDriveSignIn();
+      const { user: fbUser } = await googleAccountSignIn();
       const orgId = `ws_${fbUser.uid.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 28)}`;
-      await ensureUserProfilesInFirestore(fbUser, orgId);
+
+      try {
+        await ensureUserProfilesInFirestore(fbUser, orgId);
+      } catch (syncErr) {
+        console.warn('Synchronisation profil Firestore différée :', syncErr);
+      }
 
       const email = (fbUser.email || `${fbUser.uid}@google.user`).toLowerCase();
       const displayName = fbUser.displayName || email.split('@')[0] || 'Administrateur Google';
@@ -222,6 +228,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         username: email.split('@')[0],
         role: 'Administrateur',
         telephone: fbUser.phoneNumber || '',
+        avatarUrl: fbUser.photoURL || undefined,
       };
       const authOrg: AuthOrganisation = {
         id: orgId,
@@ -261,9 +268,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       setOrganisation(authOrg);
       return { ok: true };
     } catch (err) {
-      const message =
-        err instanceof Error ? err.message : 'Erreur lors de la connexion Google.';
-      return { ok: false, error: message };
+      return { ok: false, error: formatFirebaseAuthError(err) };
     } finally {
       setIsLoading(false);
     }

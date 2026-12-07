@@ -212,15 +212,15 @@ export const WhiteLabelManager: React.FC<WhiteLabelManagerProps> = ({
 
                     <div className="flex items-center gap-1 shrink-0 pt-0.5" aria-hidden="true">
                       <span
-                        className="w-4 h-4 rounded-full border border-slate-700"
+                        className="w-4 h-4 rounded-full border border-white/25"
                         style={{ backgroundColor: preset.canvasBg }}
                       />
                       <span
-                        className="w-4 h-4 rounded-full border border-slate-700"
+                        className="w-4 h-4 rounded-full border border-white/25"
                         style={{ backgroundColor: preset.primary }}
                       />
                       <span
-                        className="w-4 h-4 rounded-full border border-slate-700"
+                        className="w-4 h-4 rounded-full border border-white/25"
                         style={{ backgroundColor: preset.secondary }}
                       />
                     </div>

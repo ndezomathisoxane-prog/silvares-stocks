@@ -15,6 +15,7 @@ export interface AuthUser {
   username?: string;
   role: AuthRole;
   telephone?: string;
+  avatarUrl?: string;
 }
 
 export interface AuthOrganisation {

@@ -60,6 +60,7 @@ export const POSScreen: React.FC = () => {
     removeHeldInvoice,
     getReservedStockInBoutique,
     openAdminSection,
+    setActiveTab,
     canAccessTab,
   } = useApp();
 
@@ -489,14 +490,14 @@ export const POSScreen: React.FC = () => {
             onClick={() => {
               document.getElementById('recent-receipts-section')?.scrollIntoView({ behavior: 'smooth' });
             }}
-            className="flex items-center gap-1.5 px-3 py-1.5 bg-slate-800 hover:bg-slate-700/80 border border-slate-700 rounded-lg text-xs font-medium text-slate-300 hover:text-white transition-colors whitespace-nowrap"
+            className="flex items-center gap-1.5 px-3 py-1.5 bg-slate-800 hover:bg-slate-700/80 border border-slate-700 rounded-lg text-xs font-medium text-white transition-colors whitespace-nowrap"
           >
-            <Receipt className="w-3.5 h-3.5 text-cyan-400" />
+            <Receipt className="w-3.5 h-3.5 text-white" />
             <span>Tickets récents</span>
           </button>
           <button
             onClick={() => setShowReturns(true)}
-            className="flex items-center gap-1.5 px-3 py-1.5 bg-slate-800 hover:bg-slate-700/80 border border-slate-700 rounded-lg text-xs font-medium text-slate-300 hover:text-white transition-colors whitespace-nowrap"
+            className="flex items-center gap-1.5 px-3 py-1.5 bg-slate-800 hover:bg-slate-700/80 border border-slate-700 rounded-lg text-xs font-medium text-slate-200 hover:text-white transition-colors whitespace-nowrap"
           >
             <RotateCcw className="w-3.5 h-3.5 text-amber-400" />
             <span>Retours & Tickets</span>
@@ -511,9 +512,9 @@ export const POSScreen: React.FC = () => {
           </button>
           <button
             onClick={() => setShowShiftClosure(true)}
-            className="flex items-center gap-1.5 px-3.5 py-1.5 bg-slate-800 hover:bg-slate-700/80 border border-slate-700 rounded-lg text-xs font-semibold text-emerald-400 hover:text-emerald-300 transition-colors whitespace-nowrap"
+            className="flex items-center gap-1.5 px-3.5 py-1.5 bg-white hover:bg-slate-200 border border-white rounded-lg text-xs font-bold text-slate-950 transition-colors whitespace-nowrap"
           >
-            <ShieldCheck className="w-4 h-4 text-emerald-400" />
+            <ShieldCheck className="w-4 h-4 text-slate-950" />
             <span>Clôture Caisse (X/Z)</span>
           </button>
         </div>
@@ -682,7 +683,7 @@ export const POSScreen: React.FC = () => {
                       ? 'bg-slate-900/40 border-slate-800/80 opacity-50 cursor-not-allowed'
                       : isReturnMode
                       ? 'bg-slate-900 border-amber-500/30 hover:border-amber-400 shadow-sm'
-                      : 'bg-slate-900 border-slate-800 hover:border-emerald-500/50 hover:bg-slate-850 shadow-sm'
+                      : 'bg-slate-900 border-white/10 hover:border-emerald-500/70 hover:bg-slate-800/60 shadow-sm'
                   }`}
                 >
                   <div>
@@ -742,8 +743,22 @@ export const POSScreen: React.FC = () => {
           </div>
 
           {filteredProducts.length === 0 && (
-            <div className="bg-slate-900 border border-slate-800 rounded-xl p-8 text-center text-slate-500 text-xs">
-              Aucun produit ne correspond à vos filtres.
+            <div className="bg-slate-900 border border-slate-800 rounded-xl p-8 text-center text-slate-400 text-xs space-y-3">
+              <p>
+                {products.length === 0
+                  ? 'Votre catalogue est encore vide. Ajoutez vos produits pour commencer vos ventes.'
+                  : 'Aucun produit ne correspond à vos filtres.'}
+              </p>
+              {products.length === 0 && canAccessTab('stock') && (
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('stock')}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-xs rounded-lg transition-colors"
+                >
+                  <Plus className="w-4 h-4" />
+                  <span>Ajouter mes produits</span>
+                </button>
+              )}
             </div>
           )}
 

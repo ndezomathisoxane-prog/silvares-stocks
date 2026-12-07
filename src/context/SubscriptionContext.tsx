@@ -18,8 +18,18 @@ export interface SubscriptionStatus {
   lastPaymentRef: string | null;
   lastPaymentProvider: PaymentProvider | null;
   gatewayConfigured: boolean;
+  webhookConfigured?: boolean;
   paymentLinkUrl: string;
   defaultProvider: PaymentProvider;
+}
+
+export interface PendingCheckoutState {
+  reference: string;
+  provider: PaymentProvider;
+  mode: 'live' | 'preview' | 'link';
+  checkoutUrl: string | null;
+  autoDetectEnabled: boolean;
+  startedAt: string;
 }
 
 export interface CheckoutResponse {
@@ -31,6 +41,7 @@ export interface CheckoutResponse {
   amount?: number;
   currency?: string;
   checkoutUrl?: string | null;
+  autoDetectEnabled?: boolean;
   message?: string;
   error?: string;
 }
@@ -41,14 +52,26 @@ export interface VerifyPaymentResponse {
   error?: string;
 }
 
+export interface CheckPaymentResponse {
+  paid: boolean;
+  activated: boolean;
+  status?: SubscriptionStatus;
+}
+
 export interface SubscriptionContextType {
   status: SubscriptionStatus;
   isLoading: boolean;
   isUpgradeModalOpen: boolean;
   limitAlertReason: string | null;
+  pendingCheckout: PendingCheckoutState | null;
+  isAutoDetecting: boolean;
+  autoActivatedNotice: string | null;
   openUpgradeModal: (reason?: string) => void;
   closeUpgradeModal: () => void;
+  clearPendingCheckout: () => void;
+  clearAutoActivatedNotice: () => void;
   refreshStatus: () => Promise<void>;
+  checkPaymentStatus: (reference?: string, paymentId?: string) => Promise<CheckPaymentResponse>;
   canPerformOperation: () => boolean;
   consumeOperation: (operationType: string) => boolean;
   startAnnualCheckout: (payload: {
@@ -63,6 +86,8 @@ export interface SubscriptionContextType {
 const DEFAULT_FREE_LIMIT = 50;
 const DEFAULT_ANNUAL_PRICE = 25000;
 const DEFAULT_PAYMENT_LINK = 'https://link.saspay.me/tgca56tziak';
+const AUTO_POLL_INTERVAL_MS = 4000;
+const AUTO_POLL_MAX_AGE_MS = 15 * 60 * 1000;
 
 function makeDefaultStatus(workspaceId = 'default'): SubscriptionStatus {
   return {
@@ -79,6 +104,7 @@ function makeDefaultStatus(workspaceId = 'default'): SubscriptionStatus {
     lastPaymentRef: null,
     lastPaymentProvider: null,
     gatewayConfigured: false,
+    webhookConfigured: false,
     paymentLinkUrl: DEFAULT_PAYMENT_LINK,
     defaultProvider: 'saspay',
   };
@@ -86,6 +112,10 @@ function makeDefaultStatus(workspaceId = 'default'): SubscriptionStatus {
 
 function getCacheKey(workspaceId: string): string {
   return `silvares_sub_cache_${workspaceId}`;
+}
+
+function getPendingKey(workspaceId: string): string {
+  return `silvares_sub_pending_${workspaceId}`;
 }
 
 function readCachedStatus(workspaceId: string): SubscriptionStatus {
@@ -125,6 +155,34 @@ function writeCachedStatus(status: SubscriptionStatus): void {
   }
 }
 
+function readPendingCheckout(workspaceId: string): PendingCheckoutState | null {
+  try {
+    const raw = localStorage.getItem(getPendingKey(workspaceId));
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as PendingCheckoutState;
+    if (!parsed?.reference || !parsed?.startedAt) return null;
+    if (Date.now() - new Date(parsed.startedAt).getTime() > AUTO_POLL_MAX_AGE_MS) {
+      localStorage.removeItem(getPendingKey(workspaceId));
+      return null;
+    }
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+function writePendingCheckout(workspaceId: string, pending: PendingCheckoutState | null): void {
+  try {
+    if (!pending) {
+      localStorage.removeItem(getPendingKey(workspaceId));
+    } else {
+      localStorage.setItem(getPendingKey(workspaceId), JSON.stringify(pending));
+    }
+  } catch {
+    // Ignore local storage errors
+  }
+}
+
 const SubscriptionContext = createContext<SubscriptionContextType | null>(null);
 
 export const SubscriptionProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
@@ -132,14 +190,27 @@ export const SubscriptionProvider: React.FC<{ children: React.ReactNode }> = ({ 
   const workspaceId = organisation?.id || 'default';
 
   const [status, setStatus] = useState<SubscriptionStatus>(() => readCachedStatus(workspaceId));
+  const [pendingCheckout, setPendingCheckoutState] = useState<PendingCheckoutState | null>(() =>
+    readPendingCheckout(workspaceId)
+  );
   const [isLoading, setIsLoading] = useState(false);
+  const [isAutoDetecting, setIsAutoDetecting] = useState(false);
   const [isUpgradeModalOpen, setIsUpgradeModalOpen] = useState(false);
   const [limitAlertReason, setLimitAlertReason] = useState<string | null>(null);
+  const [autoActivatedNotice, setAutoActivatedNotice] = useState<string | null>(null);
 
   const applyServerStatus = useCallback((next: SubscriptionStatus) => {
     setStatus(next);
     writeCachedStatus(next);
   }, []);
+
+  const setPendingCheckout = useCallback(
+    (next: PendingCheckoutState | null) => {
+      setPendingCheckoutState(next);
+      writePendingCheckout(workspaceId, next);
+    },
+    [workspaceId]
+  );
 
   const refreshStatus = useCallback(async () => {
     if (!isAuthenticated || !token || !organisation?.id) return;
@@ -154,20 +225,139 @@ export const SubscriptionProvider: React.FC<{ children: React.ReactNode }> = ({ 
       const data = (await res.json()) as SubscriptionStatus;
       if (data && typeof data.operationsUsed === 'number') {
         applyServerStatus(data);
+        if (data.plan === 'ANNUAL_PRO') {
+          setPendingCheckout(null);
+        }
       }
     } catch {
       // Keep cached state if backend is momentarily unreachable
     } finally {
       setIsLoading(false);
     }
-  }, [isAuthenticated, token, organisation?.id, applyServerStatus]);
+  }, [isAuthenticated, token, organisation?.id, applyServerStatus, setPendingCheckout]);
 
+  const checkPaymentStatus = useCallback(
+    async (reference?: string, paymentId?: string): Promise<CheckPaymentResponse> => {
+      if (!isAuthenticated || !token || !organisation?.id) {
+        return { paid: false, activated: false };
+      }
+
+      setIsAutoDetecting(true);
+      try {
+        const params = new URLSearchParams();
+        if (reference) params.set('reference', reference);
+        if (paymentId) params.set('paymentId', paymentId);
+        const query = params.toString();
+
+        const res = await fetch(`/api/subscription/check-payment${query ? `?${query}` : ''}`, {
+          headers: {
+            Authorization: `Bearer ${token}`,
+          },
+        });
+        if (!res.ok) {
+          return { paid: false, activated: false };
+        }
+        const data = (await res.json().catch(() => null)) as CheckPaymentResponse | null;
+        if (!data) return { paid: false, activated: false };
+
+        if (data.status) {
+          applyServerStatus(data.status);
+        }
+
+        if (data.paid && data.activated) {
+          setPendingCheckout(null);
+          setAutoActivatedNotice(
+            'Paiement SasPay détecté automatiquement ! Votre abonnement Annuel Pro est maintenant actif.'
+          );
+        }
+        return data;
+      } catch {
+        return { paid: false, activated: false };
+      } finally {
+        setIsAutoDetecting(false);
+      }
+    },
+    [isAuthenticated, token, organisation?.id, applyServerStatus, setPendingCheckout]
+  );
+
+  // Sync status and inspect SasPay return URL query parameters on mount/auth
   useEffect(() => {
     setStatus(readCachedStatus(workspaceId));
-    if (isAuthenticated && token && organisation?.id) {
-      void refreshStatus();
+    setPendingCheckoutState(readPendingCheckout(workspaceId));
+    if (!isAuthenticated || !token || !organisation?.id) return;
+
+    void refreshStatus();
+
+    try {
+      const url = new URL(window.location.href);
+      const subRef =
+        url.searchParams.get('subscription_ref') ||
+        url.searchParams.get('reference') ||
+        undefined;
+      const paymentId =
+        url.searchParams.get('payment_id') ||
+        url.searchParams.get('transaction_id') ||
+        undefined;
+
+      if (subRef || paymentId) {
+        void checkPaymentStatus(subRef, paymentId);
+        url.searchParams.delete('subscription_ref');
+        url.searchParams.delete('payment_id');
+        url.searchParams.delete('transaction_id');
+        url.searchParams.delete('status');
+        window.history.replaceState({}, document.title, url.pathname + url.search + url.hash);
+      }
+    } catch {
+      // Ignore URL parsing issues
     }
-  }, [workspaceId, isAuthenticated, token, organisation?.id, refreshStatus]);
+  }, [workspaceId, isAuthenticated, token, organisation?.id, refreshStatus, checkPaymentStatus]);
+
+  // Automatic background polling & tab-focus check while awaiting SasPay confirmation
+  const isAnnualActive =
+    status.plan === 'ANNUAL_PRO' &&
+    (!status.expiresAt || new Date(status.expiresAt).getTime() > Date.now());
+
+  useEffect(() => {
+    if (!isAuthenticated || !token || isAnnualActive) return;
+    if (!pendingCheckout && !isUpgradeModalOpen) return;
+
+    const refToCheck = pendingCheckout?.reference;
+    const runCheck = () => {
+      if (pendingCheckout) {
+        const ageMs = Date.now() - new Date(pendingCheckout.startedAt).getTime();
+        if (ageMs > AUTO_POLL_MAX_AGE_MS) {
+          setPendingCheckout(null);
+          return;
+        }
+      }
+      void checkPaymentStatus(refToCheck);
+    };
+
+    const intervalId = window.setInterval(runCheck, AUTO_POLL_INTERVAL_MS);
+
+    const handleFocusOrVisible = () => {
+      if (document.visibilityState === 'visible') {
+        runCheck();
+      }
+    };
+
+    window.addEventListener('focus', handleFocusOrVisible);
+    document.addEventListener('visibilitychange', handleFocusOrVisible);
+
+    return () => {
+      window.clearInterval(intervalId);
+      window.removeEventListener('focus', handleFocusOrVisible);
+      document.removeEventListener('visibilitychange', handleFocusOrVisible);
+    };
+  }, [
+    isAuthenticated,
+    token,
+    isAnnualActive,
+    pendingCheckout,
+    isUpgradeModalOpen,
+    checkPaymentStatus,
+    setPendingCheckout,
+  ]);
 
   const openUpgradeModal = useCallback((reason?: string) => {
     setLimitAlertReason(reason || null);
@@ -179,9 +369,13 @@ export const SubscriptionProvider: React.FC<{ children: React.ReactNode }> = ({ 
     setLimitAlertReason(null);
   }, []);
 
-  const isAnnualActive =
-    status.plan === 'ANNUAL_PRO' &&
-    (!status.expiresAt || new Date(status.expiresAt).getTime() > Date.now());
+  const clearPendingCheckout = useCallback(() => {
+    setPendingCheckout(null);
+  }, [setPendingCheckout]);
+
+  const clearAutoActivatedNotice = useCallback(() => {
+    setAutoActivatedNotice(null);
+  }, []);
 
   const canPerformOperation = useCallback((): boolean => {
     if (isAnnualActive) return true;
@@ -241,17 +435,30 @@ export const SubscriptionProvider: React.FC<{ children: React.ReactNode }> = ({ 
   );
 
   const startAnnualCheckout: SubscriptionContextType['startAnnualCheckout'] = async (payload) => {
-    const buildSaspayFallback = (): CheckoutResponse => ({
-      ok: true,
-      mode: 'link',
-      reference: `SUB-LOCAL-${Date.now()}`,
-      provider: 'saspay',
-      amount: status.annualPrice,
-      currency: status.currency,
-      checkoutUrl: status.paymentLinkUrl || DEFAULT_PAYMENT_LINK,
-      message:
-        'Réglez 25 000 FCFA sur SasPay via le bouton ci-dessous, puis saisissez votre référence de transaction SasPay pour activer l’abonnement.',
-    });
+    const buildSaspayFallback = (): CheckoutResponse => {
+      const ref = `SUB-LOCAL-${Date.now()}`;
+      const url = status.paymentLinkUrl || DEFAULT_PAYMENT_LINK;
+      setPendingCheckout({
+        reference: ref,
+        provider: 'saspay',
+        mode: 'link',
+        checkoutUrl: url,
+        autoDetectEnabled: false,
+        startedAt: new Date().toISOString(),
+      });
+      return {
+        ok: true,
+        mode: 'link',
+        reference: ref,
+        provider: 'saspay',
+        amount: status.annualPrice,
+        currency: status.currency,
+        checkoutUrl: url,
+        autoDetectEnabled: false,
+        message:
+          'Réglez 25 000 FCFA sur SasPay via le bouton ci-dessous, puis saisissez votre référence de transaction SasPay pour activer l’abonnement.',
+      };
+    };
 
     if (!token) {
       return { ok: false, error: 'Session expirée. Veuillez vous reconnecter.' };
@@ -292,6 +499,15 @@ export const SubscriptionProvider: React.FC<{ children: React.ReactNode }> = ({ 
           error: 'Réponse invalide du serveur de paiement.',
         };
       }
+
+      setPendingCheckout({
+        reference: data.reference,
+        provider: data.provider || payload.provider,
+        mode: data.mode || (payload.provider === 'saspay' ? 'link' : 'preview'),
+        checkoutUrl: data.checkoutUrl || null,
+        autoDetectEnabled: Boolean(data.autoDetectEnabled),
+        startedAt: new Date().toISOString(),
+      });
 
       return {
         ...data,
@@ -336,6 +552,7 @@ export const SubscriptionProvider: React.FC<{ children: React.ReactNode }> = ({ 
         lastPaymentRef: cleanedRef,
         lastPaymentProvider: 'saspay',
       });
+      setPendingCheckout(null);
       return { ok: true, activated: true };
     };
 
@@ -378,6 +595,8 @@ export const SubscriptionProvider: React.FC<{ children: React.ReactNode }> = ({ 
       if (data.status) {
         applyServerStatus(data.status);
       }
+      setPendingCheckout(null);
+      setAutoActivatedNotice('Abonnement Annuel Pro activé pour 12 mois !');
       return { ok: true, activated: true };
     } catch {
       if (externalRef) {
@@ -397,9 +616,15 @@ export const SubscriptionProvider: React.FC<{ children: React.ReactNode }> = ({ 
         isLoading,
         isUpgradeModalOpen,
         limitAlertReason,
+        pendingCheckout,
+        isAutoDetecting,
+        autoActivatedNotice,
         openUpgradeModal,
         closeUpgradeModal,
+        clearPendingCheckout,
+        clearAutoActivatedNotice,
         refreshStatus,
+        checkPaymentStatus,
         canPerformOperation,
         consumeOperation,
         startAnnualCheckout,

@@ -24,6 +24,7 @@ import {
   validatePasswordForRegistration,
   validatePhone,
 } from '../../utils/authValidation';
+import { GoogleSignInButton } from '../drive/GoogleSignInButton';
 
 interface RegisterOrganizationWizardProps {
   onGoToLogin: () => void;
@@ -64,11 +65,12 @@ const CURRENCIES: { code: CurrencyCode; label: string }[] = [
 export const RegisterOrganizationWizard: React.FC<RegisterOrganizationWizardProps> = ({
   onGoToLogin,
 }) => {
-  const { registerOrganization, isLoading } = useAuth();
+  const { registerOrganization, loginWithGoogle, isLoading } = useAuth();
   const brand = useBrandConfig();
   const [legalModalTab, setLegalModalTab] = useState<LegalTab | null>(null);
 
   const [step, setStep] = useState<1 | 2>(1);
+  const [isGoogleLoading, setIsGoogleLoading] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
 
   // Étape 1 : Informations de l'organisation
@@ -802,6 +804,35 @@ export const RegisterOrganizationWizard: React.FC<RegisterOrganizationWizardProp
           </div>
         </form>
       )}
+
+      <div className="space-y-3 pt-2">
+        <div className="relative flex items-center justify-center">
+          <div className="border-t border-slate-800 w-full" />
+          <span className="px-3 bg-slate-900 text-[11px] text-slate-500 whitespace-nowrap">
+            ou démarrer en 1 clic
+          </span>
+          <div className="border-t border-slate-800 w-full" />
+        </div>
+        <div className="flex justify-center">
+          <GoogleSignInButton
+            isLoading={isGoogleLoading}
+            label="Continuer avec Google"
+            onClick={async () => {
+              if (isLoading || isGoogleLoading) return;
+              setSubmitError(null);
+              setIsGoogleLoading(true);
+              try {
+                const res = await loginWithGoogle();
+                if (!res.ok) {
+                  setSubmitError(res.error || 'Échec de connexion avec Google.');
+                }
+              } finally {
+                setIsGoogleLoading(false);
+              }
+            }}
+          />
+        </div>
+      </div>
 
       <div className="pt-4 border-t border-slate-800 text-center">
         <p className="text-xs sm:text-sm text-slate-400">

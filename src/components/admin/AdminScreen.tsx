@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { useApp } from '../../context/AppContext';
+import { useFirebase } from '../../context/FirebaseContext';
 import { DEFAULT_HOLD_INVOICE_SETTINGS } from '../../data/initialData';
 import {
   Boutique,
@@ -13,6 +14,7 @@ import {
 import { WhiteLabelManager } from './WhiteLabelManager';
 import { FirebaseSyncPanel } from './FirebaseSyncPanel';
 import { SubscriptionPanel } from './SubscriptionPanel';
+import { GoogleSignInButton } from '../drive/GoogleSignInButton';
 import {
   Building2,
   Check,
@@ -113,6 +115,8 @@ export const AdminScreen: React.FC = () => {
     formatMoney,
   } = useApp();
 
+  const { firebaseUser, signInWithGoogle, signOutFirebase } = useFirebase();
+  const [isGoogleLinking, setIsGoogleLinking] = useState(false);
   const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
   const showNotice = (type: 'success' | 'error', text: string) => {
@@ -621,6 +625,87 @@ export const AdminScreen: React.FC = () => {
                   </span>
                 </div>
               </div>
+            </div>
+
+            {/* Compte Google connecté */}
+            <div className="bg-slate-900 border border-slate-800 rounded-xl p-5 space-y-3">
+              <div className="flex items-center justify-between gap-2 pb-2.5 border-b border-slate-800">
+                <div className="text-xs font-bold text-white">Compte Google</div>
+                <span
+                  className={`text-[10px] font-semibold px-2 py-0.5 rounded-md ${
+                    firebaseUser
+                      ? 'bg-emerald-500/15 text-emerald-400 border border-emerald-500/30'
+                      : 'bg-slate-800 text-slate-400 border border-slate-700'
+                  }`}
+                >
+                  {firebaseUser ? 'Connecté' : 'Non connecté'}
+                </span>
+              </div>
+
+              {firebaseUser ? (
+                <div className="flex items-center justify-between gap-3">
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    {firebaseUser.photoURL ? (
+                      <img
+                        src={firebaseUser.photoURL}
+                        alt={firebaseUser.displayName || 'Google'}
+                        referrerPolicy="no-referrer"
+                        className="w-8 h-8 rounded-full object-cover border border-slate-700 shrink-0"
+                      />
+                    ) : (
+                      <div className="w-8 h-8 rounded-full bg-emerald-500/15 text-emerald-400 font-bold text-xs flex items-center justify-center shrink-0">
+                        {(firebaseUser.displayName || firebaseUser.email || 'G').charAt(0).toUpperCase()}
+                      </div>
+                    )}
+                    <div className="min-w-0 text-xs">
+                      <div className="font-semibold text-white truncate">
+                        {firebaseUser.displayName || 'Compte Google'}
+                      </div>
+                      <div className="text-[11px] text-slate-400 truncate">
+                        {firebaseUser.email}
+                      </div>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      void signOutFirebase().then(() =>
+                        showNotice('success', 'Compte Google déconnecté.')
+                      );
+                    }}
+                    className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-[11px] font-semibold text-slate-200 shrink-0"
+                  >
+                    Déconnecter
+                  </button>
+                </div>
+              ) : (
+                <div className="space-y-3">
+                  <p className="text-[11px] text-slate-400 leading-relaxed">
+                    Connectez votre compte Google pour vous authentifier en un clic et activer la synchronisation Cloud Firebase.
+                  </p>
+                  <GoogleSignInButton
+                    isLoading={isGoogleLinking}
+                    label="Connecter mon compte Google"
+                    onClick={async () => {
+                      setIsGoogleLinking(true);
+                      try {
+                        const gUser = await signInWithGoogle();
+                        showNotice(
+                          'success',
+                          `Compte Google connecté (${gUser.email || gUser.displayName || 'OK'}).`
+                        );
+                      } catch (err) {
+                        showNotice(
+                          'error',
+                          err instanceof Error ? err.message : 'Échec de connexion Google.'
+                        );
+                      } finally {
+                        setIsGoogleLinking(false);
+                      }
+                    }}
+                  />
+                </div>
+              )}
             </div>
           </div>
         </div>
@@ -1341,6 +1426,30 @@ export const AdminScreen: React.FC = () => {
                 <div className="text-xs font-bold text-slate-200 pb-1 border-b border-slate-800">
                   Méthodes & Règles d’Authentification
                 </div>
+
+                <label className="flex items-start gap-3 p-2.5 rounded-lg hover:bg-slate-900/60 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    disabled={!canManageOrg}
+                    checked={orgForm.loginSettings.allowGoogleLogin ?? true}
+                    onChange={(e) =>
+                      setOrgForm({
+                        ...orgForm,
+                        loginSettings: {
+                          ...orgForm.loginSettings,
+                          allowGoogleLogin: e.target.checked,
+                        },
+                      })
+                    }
+                    className="mt-0.5 rounded bg-slate-900 border-slate-700 text-emerald-500"
+                  />
+                  <div>
+                    <div className="text-xs font-semibold text-white">Connexion avec compte Google</div>
+                    <div className="text-[11px] text-slate-400">
+                      Autorise l’authentification directe via Google (Firebase Auth) et la synchronisation Cloud.
+                    </div>
+                  </div>
+                </label>
 
                 <label className="flex items-start gap-3 p-2.5 rounded-lg hover:bg-slate-900/60 cursor-pointer">
                   <input

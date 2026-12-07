@@ -38,15 +38,30 @@ export const LoginForm: React.FC<LoginFormProps> = ({
   const [rememberMe, setRememberMe] = useState(true);
   const [touchedEmail, setTouchedEmail] = useState(false);
   const [touchedPassword, setTouchedPassword] = useState(false);
+  const [isGoogleLoading, setIsGoogleLoading] = useState(false);
   const [serverError, setServerError] = useState<string | null>(null);
 
   const emailError = touchedEmail ? validateLoginIdentifier(email) : null;
   const passwordError =
     touchedPassword && !password.trim() ? 'Le mot de passe est obligatoire.' : null;
 
+  const handleGoogleLogin = async () => {
+    if (isLoading || isGoogleLoading) return;
+    setServerError(null);
+    setIsGoogleLoading(true);
+    try {
+      const res = await loginWithGoogle();
+      if (!res.ok) {
+        setServerError(res.error || 'Échec de connexion avec Google.');
+      }
+    } finally {
+      setIsGoogleLoading(false);
+    }
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (isLoading) return; // Empêche la double soumission
+    if (isLoading || isGoogleLoading) return; // Empêche la double soumission
 
     setTouchedEmail(true);
     setTouchedPassword(true);
@@ -73,7 +88,7 @@ export const LoginForm: React.FC<LoginFormProps> = ({
           Connexion à votre espace
         </h2>
         <p className="text-xs sm:text-sm text-slate-400 mt-1">
-          Saisissez vos identifiants pour accéder à votre organisation.
+          Saisissez vos identifiants ou connectez-vous directement avec votre compte Google.
         </p>
       </div>
 
@@ -140,8 +155,8 @@ export const LoginForm: React.FC<LoginFormProps> = ({
             <button
               type="button"
               onClick={() => onGoToForgotPassword(email)}
-              className="text-xs font-medium hover:underline focus-visible:outline-none focus-visible:ring-2 rounded px-1"
-              style={{ color: brand.colors.secondary }}
+              className="text-xs font-semibold text-white hover:underline focus-visible:outline-none focus-visible:ring-2 rounded px-1"
+              style={{ color: brand.colors.primaryHover }}
             >
               Mot de passe oublié ?
             </button>
@@ -194,22 +209,22 @@ export const LoginForm: React.FC<LoginFormProps> = ({
               type="checkbox"
               checked={rememberMe}
               onChange={(e) => setRememberMe(e.target.checked)}
-              className="w-4 h-4 rounded bg-slate-950 border-slate-700 text-emerald-500 focus:ring-2 focus:ring-emerald-500/40"
+              className="w-4 h-4 rounded bg-slate-950 border-slate-700 accent-orange-500 focus:ring-2 focus:ring-emerald-500/40"
             />
-            <span className="text-xs sm:text-sm text-slate-300">Se souvenir de moi</span>
+            <span className="text-xs sm:text-sm text-slate-200">Se souvenir de moi</span>
           </label>
         </div>
 
         <button
           type="submit"
-          disabled={isLoading}
+          disabled={isLoading || isGoogleLoading}
           className="w-full min-h-[48px] py-3 px-4 rounded-xl text-sm font-extrabold flex items-center justify-center gap-2 transition-all shadow-md hover:opacity-95 disabled:opacity-60 disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-offset-slate-900"
           style={{
             backgroundColor: brand.colors.primary,
             color: brand.colors.primaryContrast,
           }}
         >
-          {isLoading ? (
+          {isLoading && !isGoogleLoading ? (
             <>
               <Loader2 className="w-4 h-4 animate-spin" />
               <span>Connexion en cours...</span>
@@ -226,20 +241,16 @@ export const LoginForm: React.FC<LoginFormProps> = ({
       <div className="space-y-3">
         <div className="relative flex items-center justify-center">
           <div className="border-t border-slate-800 w-full" />
-          <span className="px-3 bg-slate-900 text-[11px] text-slate-500">ou</span>
+          <span className="px-3 bg-slate-900 text-[11px] text-slate-500 whitespace-nowrap">
+            ou connexion rapide
+          </span>
           <div className="border-t border-slate-800 w-full" />
         </div>
         <div className="flex justify-center">
           <GoogleSignInButton
-            isLoading={isLoading}
+            isLoading={isGoogleLoading}
             label="Se connecter avec Google"
-            onClick={async () => {
-              setServerError(null);
-              const res = await loginWithGoogle();
-              if (!res.ok) {
-                setServerError(res.error || 'Échec de connexion avec Google.');
-              }
-            }}
+            onClick={() => void handleGoogleLogin()}
           />
         </div>
       </div>

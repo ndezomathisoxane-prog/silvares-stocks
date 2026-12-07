@@ -20,13 +20,13 @@ export const AuthPage: React.FC = () => {
   return (
     <div className="min-h-screen bg-slate-950 text-slate-100 flex flex-col justify-between">
       {/* Mobile compact header (brand logo + quick view toggle) */}
-      <header className="lg:hidden border-b border-slate-800 bg-slate-950/95 px-4 py-3.5 sticky top-0 z-20 backdrop-blur-sm">
+      <header className="lg:hidden border-b border-white/10 bg-slate-950/95 px-4 py-3.5 sticky top-0 z-20 backdrop-blur-sm">
         <div className="max-w-xl mx-auto flex items-center justify-between gap-3">
           <BrandLogo compact />
           <button
             type="button"
             onClick={() => setView(view === 'register' ? 'login' : 'register')}
-            className="px-3 py-1.5 rounded-lg border border-slate-800 bg-slate-900 text-xs font-semibold text-slate-200 hover:bg-slate-800 transition-colors whitespace-nowrap shrink-0"
+            className="px-3 py-1.5 rounded-lg bg-white text-slate-950 text-xs font-bold hover:bg-slate-200 transition-colors whitespace-nowrap shrink-0"
           >
             {view === 'register' ? 'Se connecter' : 'Créer une organisation'}
           </button>
@@ -44,7 +44,7 @@ export const AuthPage: React.FC = () => {
           {/* Right Column (Desktop) / Priority on Mobile: Auth Forms */}
           <section
             aria-label="Authentification"
-            className="lg:col-span-7 order-1 lg:order-2 bg-slate-900 border border-slate-800 rounded-2xl p-6 sm:p-8 lg:p-10 shadow-2xl flex flex-col justify-center"
+            className="lg:col-span-7 order-1 lg:order-2 bg-slate-900 border border-white/10 rounded-2xl p-6 sm:p-8 lg:p-10 shadow-2xl flex flex-col justify-center"
           >
             <AnimatePresence mode="wait">
               {view === 'login' && (

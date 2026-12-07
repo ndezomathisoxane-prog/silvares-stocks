@@ -1,15 +1,12 @@
 import React, { createContext, useContext, useEffect, useState } from 'react';
 import { User as FirebaseUser, onAuthStateChanged } from 'firebase/auth';
-import { auth } from '../services/firebase';
+import { auth, googleAccountSignIn } from '../services/firebase';
 import {
   FirestoreWorkspaceDoc,
   ensureUserProfilesInFirestore,
   subscribeToUserWorkspaces,
 } from '../services/firestoreSyncService';
-import {
-  googleDriveSignIn,
-  googleDriveSignOut,
-} from '../services/googleDriveService';
+import { googleDriveSignOut } from '../services/googleDriveService';
 
 interface FirebaseContextType {
   firebaseUser: FirebaseUser | null;
@@ -65,8 +62,12 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({
   }, [authReady, firebaseUser]);
 
   const signInWithGoogle = async (): Promise<FirebaseUser> => {
-    const { user } = await googleDriveSignIn();
-    await ensureUserProfilesInFirestore(user);
+    const { user } = await googleAccountSignIn();
+    try {
+      await ensureUserProfilesInFirestore(user);
+    } catch {
+      // Surface via firestoreError listener without blocking Google authentication
+    }
     return user;
   };
 

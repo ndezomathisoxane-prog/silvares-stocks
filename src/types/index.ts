@@ -42,6 +42,7 @@ export interface Organization {
   loginSettings: {
     allowEmailPassword: boolean;
     allowPinLogin: boolean;
+    allowGoogleLogin?: boolean;
     showQuickDemoProfiles: boolean;
     requirePinForReturns: boolean;
     welcomeTitle: string;
@@ -240,17 +241,64 @@ export interface Expense {
   receiptNumber?: string;
 }
 
+export type StockMovementType =
+  | 'ENTREE_STOCK'
+  | 'SORTIE_STOCK'
+  | 'VENTE'
+  | 'RECEPTION_FOURNISSEUR'
+  | 'RETOUR_CLIENT'
+  | 'CASSE_PERTE'
+  | 'TRANSFERT_SORTANT'
+  | 'TRANSFERT_ENTRANT'
+  | 'AJUSTEMENT_INVENTAIRE';
+
 export interface StockMovement {
   id: string;
   productId: string;
   productName: string;
+  sku?: string;
   boutiqueId: string;
-  type: 'VENTE' | 'RECEPTION_FOURNISSEUR' | 'RETOUR_CLIENT' | 'CASSE_PERTE' | 'TRANSFERT_SORTANT' | 'TRANSFERT_ENTRANT' | 'AJUSTEMENT_INVENTAIRE';
-  quantity: number; // positif ou négatif
+  boutiqueName?: string;
+  direction?: 'ENTREE' | 'SORTIE';
+  type: StockMovementType;
+  quantity: number; // positif (entrée) ou négatif (sortie)
+  previousStock?: number;
+  newStock?: number;
   unitCost: number;
   date: string;
   reference: string;
+  reason?: string;
   userName: string;
+}
+
+export interface InventoryItemChange {
+  productId: string;
+  productName: string;
+  sku: string;
+  unit: string;
+  previousQuantity: number;
+  countedQuantity: number;
+  delta: number;
+  unitCost: number;
+  financialImpact: number;
+  reason: string;
+}
+
+export interface InventorySession {
+  id: string;
+  reference: string;
+  boutiqueId: string;
+  boutiqueName: string;
+  date: string;
+  performedBy: string;
+  notes?: string;
+  totalProductsChecked: number;
+  modifiedCount: number;
+  totalTheoreticalUnits: number;
+  totalCountedUnits: number;
+  netUnitVariance: number;
+  netFinancialImpact: number;
+  changes: InventoryItemChange[];
 }
 
 export interface TransferNote {

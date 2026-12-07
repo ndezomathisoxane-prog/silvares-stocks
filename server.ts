@@ -41,6 +41,8 @@ interface PendingCheckoutRecord {
   mode: 'live' | 'preview' | 'link';
   amount: number;
   currency: string;
+  customerEmail?: string;
+  customerPhone?: string;
   createdAt: string;
 }
 
@@ -89,6 +91,16 @@ function getPaymentSecretKey(): string {
   return (process.env.PAYMENT_SECRET_KEY || '').trim();
 }
 
+function getSaspayWebhookSecret(): string {
+  return (process.env.SASPAY_WEBHOOK_SECRET || '').trim();
+}
+
+function getSaspayApiBase(secretKey: string): string {
+  return secretKey.startsWith('sk_test_')
+    ? 'https://sandbox-api.saspay.me/api/v1'
+    : 'https://api.saspay.me/api/v1';
+}
+
 function getSafeCallbackUrl(): string | undefined {
   const raw = (process.env.APP_URL || '').trim();
   if (!raw) return undefined;
@@ -109,6 +121,7 @@ const STORE_FILE = path.resolve(DATA_DIR, 'subscriptions.json');
 
 const subscriptionStore = new Map<string, SubscriptionRecord>();
 const pendingCheckouts = new Map<string, PendingCheckoutRecord>();
+const consumedTxIds = new Set<string>();
 
 function loadPersistedSubscriptions(): void {
   try {
@@ -117,6 +130,7 @@ function loadPersistedSubscriptions(): void {
     const parsed = JSON.parse(raw) as {
       subscriptions?: Record<string, SubscriptionRecord>;
       checkouts?: Record<string, PendingCheckoutRecord>;
+      consumedTxIds?: string[];
     };
     if (parsed.subscriptions && typeof parsed.subscriptions === 'object') {
       for (const [key, val] of Object.entries(parsed.subscriptions)) {
@@ -132,6 +146,13 @@ function loadPersistedSubscriptions(): void {
         }
       }
     }
+    if (Array.isArray(parsed.consumedTxIds)) {
+      for (const txId of parsed.consumedTxIds) {
+        if (typeof txId === 'string' && TX_REFERENCE_REGEX.test(txId)) {
+          consumedTxIds.add(txId);
+        }
+      }
+    }
   } catch {
     // Start fresh if store is unreadable
   }
@@ -143,6 +164,7 @@ function persistSubscriptions(): void {
     const payload = {
       subscriptions: Object.fromEntries(subscriptionStore.entries()),
       checkouts: Object.fromEntries(pendingCheckouts.entries()),
+      consumedTxIds: Array.from(consumedTxIds.values()),
     };
     fs.writeFileSync(STORE_FILE, JSON.stringify(payload, null, 2), 'utf8');
   } catch {
@@ -208,9 +230,48 @@ function buildStatusResponse(record: SubscriptionRecord) {
     lastPaymentRef: record.lastPaymentRef,
     lastPaymentProvider: record.lastPaymentProvider,
     gatewayConfigured: getPaymentSecretKey().length > 0,
+    webhookConfigured: getSaspayWebhookSecret().length > 0,
     paymentLinkUrl: getPaymentLinkUrl(),
     defaultProvider: normalizeProvider(process.env.PAYMENT_PROVIDER),
   };
+}
+
+function activateWorkspaceSubscription(params: {
+  workspaceId: string;
+  paymentRef: string;
+  provider: PaymentProvider;
+  activatedByEmail?: string | null;
+  checkoutRefToRemove?: string;
+}): SubscriptionRecord {
+  const record = getOrCreateWorkspaceRecord(params.workspaceId);
+  const now = new Date();
+  const expiresAt = new Date(now.getTime() + 365 * 24 * 60 * 60 * 1000).toISOString();
+
+  const activated: SubscriptionRecord = {
+    ...record,
+    plan: 'ANNUAL_PRO',
+    activatedAt: now.toISOString(),
+    expiresAt,
+    lastPaymentRef: params.paymentRef,
+    lastPaymentProvider: params.provider,
+    activatedByEmail: params.activatedByEmail ?? record.activatedByEmail ?? null,
+    updatedAt: now.toISOString(),
+  };
+
+  subscriptionStore.set(params.workspaceId, activated);
+  if (TX_REFERENCE_REGEX.test(params.paymentRef)) {
+    consumedTxIds.add(params.paymentRef);
+  }
+  if (params.checkoutRefToRemove) {
+    pendingCheckouts.delete(params.checkoutRefToRemove);
+  }
+  for (const [refKey, chk] of pendingCheckouts.entries()) {
+    if (chk.workspaceId === params.workspaceId) {
+      pendingCheckouts.delete(refKey);
+    }
+  }
+  persistSubscriptions();
+  return activated;
 }
 
 function decodeBase64UrlJson(segment: string): Record<string, unknown> | null {
@@ -512,9 +573,293 @@ async function verifyLiveGatewayPayment(params: {
   return { verified, statusText: paymentStatus || 'unpaid' };
 }
 
+async function verifySaspayTransactionById(
+  secretKey: string,
+  paymentId: string
+): Promise<{ verified: boolean; paymentId: string; amount: number; statusText: string }> {
+  if (!TX_REFERENCE_REGEX.test(paymentId)) {
+    return { verified: false, paymentId, amount: 0, statusText: 'invalid_id' };
+  }
+  const base = getSaspayApiBase(secretKey);
+  const endpoints = [
+    `${base}/payments/${encodeURIComponent(paymentId)}/verify/`,
+    `${base}/payments/${encodeURIComponent(paymentId)}/`,
+    `${base}/checkout-sessions/${encodeURIComponent(paymentId)}/`,
+  ];
+
+  let lastStatus = 'pending';
+  for (const url of endpoints) {
+    try {
+      const res = await fetch(url, {
+        headers: {
+          Authorization: `Bearer ${secretKey}`,
+          Accept: 'application/json',
+        },
+      });
+      if (!res.ok) continue;
+      const json = (await res.json().catch(() => ({}))) as Record<string, any>;
+      const data = json?.data || json?.payment || json;
+      const statusRaw = String(
+        data?.status || data?.payment_status || json?.status || ''
+      ).toUpperCase();
+      if (statusRaw) lastStatus = statusRaw;
+
+      const amount = Number(data?.amount ?? data?.net_amount ?? data?.gross_amount ?? 0);
+      const resolvedId = String(data?.payment_id || data?.id || paymentId);
+      const isPaid =
+        statusRaw === 'SUCCESS' ||
+        statusRaw === 'SUCCEEDED' ||
+        statusRaw === 'COMPLETED' ||
+        statusRaw === 'PAID' ||
+        statusRaw === 'APPROVED';
+
+      if (isPaid && amount >= ANNUAL_PRICE_AMOUNT) {
+        return { verified: true, paymentId: resolvedId, amount, statusText: statusRaw };
+      }
+    } catch {
+      // Try next SasPay verification route
+    }
+  }
+
+  return { verified: false, paymentId, amount: 0, statusText: lastStatus };
+}
+
+function normalizePhoneDigits(phone?: string | null): string {
+  return (phone || '').replace(/\D/g, '').slice(-8);
+}
+
+async function detectRecentSaspayPaymentForCheckout(
+  secretKey: string,
+  checkout: PendingCheckoutRecord
+): Promise<{ verified: boolean; paymentId?: string; statusText: string }> {
+  const base = getSaspayApiBase(secretKey);
+
+  // 1. If we already have a specific SasPay checkout/payment ID, verify it directly first
+  if (checkout.gatewayTxId && checkout.gatewayTxId !== checkout.reference) {
+    const direct = await verifySaspayTransactionById(secretKey, checkout.gatewayTxId);
+    if (direct.verified && !consumedTxIds.has(direct.paymentId)) {
+      return { verified: true, paymentId: direct.paymentId, statusText: direct.statusText };
+    }
+  }
+
+  // 2. Scan recent SasPay merchant payments (captures direct payments via link.saspay.me/tgca56tziak)
+  try {
+    const res = await fetch(`${base}/payments/?limit=20`, {
+      headers: {
+        Authorization: `Bearer ${secretKey}`,
+        Accept: 'application/json',
+      },
+    });
+    if (!res.ok) {
+      return { verified: false, statusText: `http_${res.status}` };
+    }
+    const json = (await res.json().catch(() => ({}))) as Record<string, any>;
+    const list: Record<string, any>[] = Array.isArray(json?.data?.results)
+      ? json.data.results
+      : Array.isArray(json?.data)
+      ? json.data
+      : Array.isArray(json?.results)
+      ? json.results
+      : [];
+
+    const checkoutCreatedMs = new Date(checkout.createdAt).getTime();
+    const targetEmail = (checkout.customerEmail || '').trim().toLowerCase();
+    const targetPhone = normalizePhoneDigits(checkout.customerPhone);
+
+    const eligible = list.filter((tx) => {
+      const txId = String(tx?.id || tx?.reference || '');
+      if (!txId || consumedTxIds.has(txId)) return false;
+      const statusRaw = String(tx?.status || '').toUpperCase();
+      const isPaid =
+        statusRaw === 'SUCCESS' ||
+        statusRaw === 'SUCCEEDED' ||
+        statusRaw === 'COMPLETED' ||
+        statusRaw === 'PAID' ||
+        statusRaw === 'APPROVED';
+      if (!isPaid) return false;
+      const amount = Number(tx?.amount ?? tx?.net_amount ?? 0);
+      if (amount < ANNUAL_PRICE_AMOUNT) return false;
+      const txCreated = tx?.created_at ? new Date(tx.created_at).getTime() : Date.now();
+      return !Number.isFinite(txCreated) || txCreated >= checkoutCreatedMs - 120_000;
+    });
+
+    // Priority 1: metadata match
+    const metaMatch = eligible.find((tx) => {
+      const meta = tx?.metadata || {};
+      return (
+        meta?.reference === checkout.reference ||
+        meta?.workspaceId === checkout.workspaceId
+      );
+    });
+    if (metaMatch) {
+      const id = String(metaMatch.id || metaMatch.reference);
+      return { verified: true, paymentId: id, statusText: 'SUCCESS' };
+    }
+
+    // Priority 2: customer email or phone match
+    if (targetEmail || targetPhone.length >= 8) {
+      const customerMatch = eligible.find((tx) => {
+        const txEmail = String(tx?.customer?.email || tx?.customer_email || '').trim().toLowerCase();
+        const txPhone = normalizePhoneDigits(tx?.customer?.phone || tx?.customer_phone);
+        return (
+          (targetEmail && txEmail === targetEmail) ||
+          (targetPhone.length >= 8 && txPhone === targetPhone)
+        );
+      });
+      if (customerMatch) {
+        const id = String(customerMatch.id || customerMatch.reference);
+        return { verified: true, paymentId: id, statusText: 'SUCCESS' };
+      }
+    }
+
+    // Priority 3: single recent unclaimed payment matching exact subscription window
+    if (eligible.length === 1) {
+      const onlyMatch = eligible[0];
+      const id = String(onlyMatch.id || onlyMatch.reference);
+      return { verified: true, paymentId: id, statusText: 'SUCCESS' };
+    }
+  } catch {
+    // Ignore transient network errors during polling
+  }
+
+  return { verified: false, statusText: 'pending' };
+}
+
+function isSaspayLinkUrlSafe(candidate?: string | null): candidate is string {
+  if (!candidate) return false;
+  try {
+    const u = new URL(candidate);
+    return (
+      u.protocol === 'https:' &&
+      (u.hostname === 'link.saspay.me' || u.hostname.endsWith('.saspay.me'))
+    );
+  } catch {
+    return false;
+  }
+}
+
 async function startServer() {
   const app = express();
   app.disable('x-powered-by');
+
+  // SasPay Webhook Endpoint (raw body HMAC-SHA256 signature verification)
+  app.post(
+    '/api/webhooks/saspay',
+    express.raw({ type: 'application/json', limit: '128kb' }),
+    (req, res) => {
+      const webhookSecret = getSaspayWebhookSecret();
+      if (!webhookSecret) {
+        res.status(503).json({ error: 'SASPAY_WEBHOOK_SECRET non configuré.' });
+        return;
+      }
+
+      const signature = (req.header('x-webhook-signature') || '').trim();
+      const timestamp = (req.header('x-webhook-timestamp') || '').trim();
+      if (!signature || !timestamp) {
+        res.status(400).json({ error: 'En-têtes de signature manquants.' });
+        return;
+      }
+
+      const tsNum = Number(timestamp);
+      const tsSec = tsNum > 1e12 ? Math.floor(tsNum / 1000) : tsNum;
+      const nowSec = Math.floor(Date.now() / 1000);
+      if (!Number.isFinite(tsSec) || Math.abs(nowSec - tsSec) > 300) {
+        res.status(401).json({ error: 'Horodatage webhook expiré.' });
+        return;
+      }
+
+      const rawBody = Buffer.isBuffer(req.body) ? req.body.toString('utf8') : '';
+      const signedPayload = `${timestamp}.${rawBody}`;
+      const computedHex = crypto
+        .createHmac('sha256', webhookSecret)
+        .update(signedPayload)
+        .digest('hex');
+
+      const sigBuf = Buffer.from(signature.toLowerCase(), 'utf8');
+      const expectedBuf = Buffer.from(computedHex.toLowerCase(), 'utf8');
+      if (sigBuf.length !== expectedBuf.length || !crypto.timingSafeEqual(sigBuf, expectedBuf)) {
+        res.status(401).json({ error: 'Signature webhook invalide.' });
+        return;
+      }
+
+      let event: Record<string, any>;
+      try {
+        event = JSON.parse(rawBody) as Record<string, any>;
+      } catch {
+        res.status(400).json({ error: 'Corps JSON invalide.' });
+        return;
+      }
+
+      const eventType = String(event?.type || event?.event || '').toLowerCase();
+      const data = event?.data || event;
+      const txStatus = String(data?.status || '').toUpperCase();
+      const amount = Number(data?.amount ?? data?.net_amount ?? 0);
+      const isSuccess =
+        eventType === 'transaction.success' ||
+        eventType === 'payment.success' ||
+        txStatus === 'SUCCESS' ||
+        txStatus === 'COMPLETED' ||
+        txStatus === 'PAID';
+
+      if (!isSuccess || amount < ANNUAL_PRICE_AMOUNT) {
+        res.json({ received: true, activated: false });
+        return;
+      }
+
+      const paymentId = String(data?.payment_id || data?.id || data?.reference || `SP-WH-${Date.now()}`);
+      if (consumedTxIds.has(paymentId)) {
+        res.json({ received: true, activated: true, duplicate: true });
+        return;
+      }
+
+      const meta = data?.metadata || {};
+      let targetWorkspaceId =
+        typeof meta?.workspaceId === 'string' && WORKSPACE_ID_REGEX.test(meta.workspaceId)
+          ? meta.workspaceId
+          : '';
+      let matchedCheckoutRef: string | undefined;
+
+      if (!targetWorkspaceId && typeof meta?.reference === 'string') {
+        const chk = pendingCheckouts.get(meta.reference);
+        if (chk) {
+          targetWorkspaceId = chk.workspaceId;
+          matchedCheckoutRef = chk.reference;
+        }
+      }
+
+      if (!targetWorkspaceId) {
+        const txEmail = String(data?.customer?.email || data?.customer_email || '').trim().toLowerCase();
+        const txPhone = normalizePhoneDigits(data?.customer?.phone || data?.customer_phone);
+        const candidates = Array.from(pendingCheckouts.values()).sort(
+          (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
+        );
+        const matched = candidates.find(
+          (chk) =>
+            (txEmail && chk.customerEmail?.toLowerCase() === txEmail) ||
+            (txPhone.length >= 8 && normalizePhoneDigits(chk.customerPhone) === txPhone)
+        );
+        if (matched) {
+          targetWorkspaceId = matched.workspaceId;
+          matchedCheckoutRef = matched.reference;
+        }
+      }
+
+      if (targetWorkspaceId) {
+        activateWorkspaceSubscription({
+          workspaceId: targetWorkspaceId,
+          paymentRef: paymentId,
+          provider: 'saspay',
+          activatedByEmail: data?.customer?.email || null,
+          checkoutRefToRemove: matchedCheckoutRef,
+        });
+        res.json({ received: true, activated: true });
+        return;
+      }
+
+      res.json({ received: true, activated: false });
+    }
+  );
+
   app.use(express.json({ limit: '128kb' }));
 
   app.get('/api/health', (_req, res) => {
@@ -525,6 +870,112 @@ async function startServer() {
     const session = req.session!;
     const record = getOrCreateWorkspaceRecord(session.workspaceId);
     res.json(buildStatusResponse(record));
+  });
+
+  app.get('/api/subscription/check-payment', requireWorkspaceAuth, async (req: AuthenticatedRequest, res) => {
+    const session = req.session!;
+    const record = getOrCreateWorkspaceRecord(session.workspaceId);
+    const isAlreadyPro =
+      record.plan === 'ANNUAL_PRO' &&
+      (!record.expiresAt || new Date(record.expiresAt).getTime() > Date.now());
+
+    if (isAlreadyPro) {
+      res.json({
+        paid: true,
+        activated: true,
+        status: buildStatusResponse(record),
+      });
+      return;
+    }
+
+    const requestedRef =
+      typeof req.query?.reference === 'string' ? req.query.reference.trim() : '';
+    const requestedPaymentId =
+      typeof req.query?.paymentId === 'string' ? req.query.paymentId.trim() : '';
+
+    let checkout =
+      requestedRef && TX_REFERENCE_REGEX.test(requestedRef)
+        ? pendingCheckouts.get(requestedRef)
+        : undefined;
+    if (checkout && checkout.workspaceId !== session.workspaceId) {
+      checkout = undefined;
+    }
+    if (!checkout) {
+      checkout = Array.from(pendingCheckouts.values())
+        .filter((c) => c.workspaceId === session.workspaceId)
+        .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())[0];
+    }
+
+    const secretKey = getPaymentSecretKey();
+
+    if (secretKey) {
+      if (requestedPaymentId && TX_REFERENCE_REGEX.test(requestedPaymentId) && !consumedTxIds.has(requestedPaymentId)) {
+        const direct = await verifySaspayTransactionById(secretKey, requestedPaymentId);
+        if (direct.verified && !consumedTxIds.has(direct.paymentId)) {
+          const activated = activateWorkspaceSubscription({
+            workspaceId: session.workspaceId,
+            paymentRef: direct.paymentId,
+            provider: 'saspay',
+            activatedByEmail: session.email || null,
+            checkoutRefToRemove: checkout?.reference,
+          });
+          res.json({
+            paid: true,
+            activated: true,
+            status: buildStatusResponse(activated),
+          });
+          return;
+        }
+      }
+
+      if (checkout) {
+        if (checkout.provider === 'saspay') {
+          const detected = await detectRecentSaspayPaymentForCheckout(secretKey, checkout);
+          if (detected.verified && detected.paymentId && !consumedTxIds.has(detected.paymentId)) {
+            const activated = activateWorkspaceSubscription({
+              workspaceId: session.workspaceId,
+              paymentRef: detected.paymentId,
+              provider: 'saspay',
+              activatedByEmail: session.email || null,
+              checkoutRefToRemove: checkout.reference,
+            });
+            res.json({
+              paid: true,
+              activated: true,
+              status: buildStatusResponse(activated),
+            });
+            return;
+          }
+        } else if (checkout.mode === 'live') {
+          const verification = await verifyLiveGatewayPayment({
+            provider: checkout.provider,
+            secretKey,
+            gatewayTxId: checkout.gatewayTxId,
+          }).catch(() => ({ verified: false, statusText: 'pending' }));
+          if (verification.verified) {
+            const activated = activateWorkspaceSubscription({
+              workspaceId: session.workspaceId,
+              paymentRef: checkout.gatewayTxId,
+              provider: checkout.provider,
+              activatedByEmail: session.email || null,
+              checkoutRefToRemove: checkout.reference,
+            });
+            res.json({
+              paid: true,
+              activated: true,
+              status: buildStatusResponse(activated),
+            });
+            return;
+          }
+        }
+      }
+    }
+
+    res.json({
+      paid: false,
+      activated: false,
+      status: buildStatusResponse(record),
+    });
   });
 
   app.post('/api/subscription/consume', requireWorkspaceAuth, (req: AuthenticatedRequest, res) => {
@@ -584,28 +1035,86 @@ async function startServer() {
 
     if (requestedProvider === 'saspay') {
       const paymentLinkUrl = getPaymentLinkUrl();
+      let checkoutUrl = paymentLinkUrl;
+      let gatewayTxId = reference;
+      let mode: 'live' | 'link' = 'link';
+
+      // If SasPay API secret key is configured, also try creating a tracked SasPay checkout session
+      if (secretKey) {
+        try {
+          const base = getSaspayApiBase(secretKey);
+          const callbackUrl = getSafeCallbackUrl();
+          const [firstName, ...restName] = (customerName || 'Client Pro').split(' ');
+          const lastName = restName.join(' ') || 'Gestion';
+          const sessionRes = await fetch(`${base}/checkout-sessions/`, {
+            method: 'POST',
+            headers: {
+              Authorization: `Bearer ${secretKey}`,
+              'Content-Type': 'application/json',
+              Accept: 'application/json',
+              'Idempotency-Key': reference,
+            },
+            body: JSON.stringify({
+              amount: `${ANNUAL_PRICE_AMOUNT}.00`,
+              currency: 'XOF',
+              description: `Abonnement Annuel Pro (${session.workspaceId})`,
+              ...(callbackUrl
+                ? { return_url: `${callbackUrl}?subscription_ref=${encodeURIComponent(reference)}` }
+                : {}),
+              customer: {
+                email: customerEmail || 'facturation@entreprise.local',
+                first_name: firstName,
+                last_name: lastName,
+                ...(customerPhone ? { phone: customerPhone } : {}),
+              },
+              metadata: {
+                workspaceId: session.workspaceId,
+                reference,
+              },
+            }),
+          });
+          if (sessionRes.ok) {
+            const sessionJson = (await sessionRes.json().catch(() => ({}))) as Record<string, any>;
+            const data = sessionJson?.data || sessionJson;
+            const sessionUrl = data?.url || data?.checkout_url;
+            const sessionId = String(data?.id || data?.session_id || '');
+            if (isSaspayLinkUrlSafe(sessionUrl) && sessionId && TX_REFERENCE_REGEX.test(sessionId)) {
+              checkoutUrl = sessionUrl;
+              gatewayTxId = sessionId;
+              mode = 'live';
+            }
+          }
+        } catch {
+          // Keep direct SasPay payment link fallback
+        }
+      }
+
       const linkCheckout: PendingCheckoutRecord = {
         reference,
-        gatewayTxId: reference,
+        gatewayTxId,
         workspaceId: session.workspaceId,
         provider: 'saspay',
-        mode: 'link',
+        mode,
         amount: ANNUAL_PRICE_AMOUNT,
         currency: 'FCFA',
+        customerEmail: customerEmail || undefined,
+        customerPhone: customerPhone || undefined,
         createdAt: new Date().toISOString(),
       };
       pendingCheckouts.set(reference, linkCheckout);
       persistSubscriptions();
 
       res.json({
-        mode: 'link',
+        mode,
         reference,
+        gatewayTxId,
         provider: 'saspay',
         amount: ANNUAL_PRICE_AMOUNT,
         currency: 'FCFA',
-        checkoutUrl: paymentLinkUrl,
+        checkoutUrl,
+        autoDetectEnabled: Boolean(secretKey || getSaspayWebhookSecret()),
         message:
-          'Réglez 25 000 FCFA sur SasPay via le bouton ci-dessous, puis saisissez votre référence de transaction SasPay pour activer l’abonnement.',
+          'Réglez 25 000 FCFA sur SasPay via le lien ci-dessous. La détection automatique vérifiera votre paiement et activera votre abonnement dès confirmation.',
       });
       return;
     }
@@ -619,6 +1128,8 @@ async function startServer() {
         mode: 'preview',
         amount: ANNUAL_PRICE_AMOUNT,
         currency: 'FCFA',
+        customerEmail: customerEmail || undefined,
+        customerPhone: customerPhone || undefined,
         createdAt: new Date().toISOString(),
       };
       pendingCheckouts.set(reference, previewCheckout);
@@ -656,6 +1167,8 @@ async function startServer() {
         mode: 'live',
         amount: ANNUAL_PRICE_AMOUNT,
         currency: 'FCFA',
+        customerEmail: customerEmail || undefined,
+        customerPhone: customerPhone || undefined,
         createdAt: new Date().toISOString(),
       };
       pendingCheckouts.set(reference, liveCheckout);
@@ -686,6 +1199,18 @@ async function startServer() {
       return;
     }
 
+    const existingRecord = getOrCreateWorkspaceRecord(session.workspaceId);
+    if (
+      existingRecord.plan === 'ANNUAL_PRO' &&
+      (!existingRecord.expiresAt || new Date(existingRecord.expiresAt).getTime() > Date.now())
+    ) {
+      res.json({
+        activated: true,
+        status: buildStatusResponse(existingRecord),
+      });
+      return;
+    }
+
     const checkout = pendingCheckouts.get(reference);
     if (!checkout || checkout.workspaceId !== session.workspaceId) {
       res.status(404).json({ error: 'Session de paiement introuvable pour cette organisation.' });
@@ -695,13 +1220,51 @@ async function startServer() {
     const secretKey = getPaymentSecretKey();
     const externalRef =
       typeof req.body?.externalRef === 'string' ? req.body.externalRef.trim() : '';
+    let resolvedPaymentRef = externalRef || checkout.gatewayTxId || checkout.reference;
 
-    if (checkout.mode === 'link') {
-      if (!externalRef || !/^[a-zA-Z0-9._:-]{6,120}$/.test(externalRef)) {
+    if (checkout.provider === 'saspay') {
+      if (secretKey) {
+        // Verify either the provided SasPay transaction ID or auto-detect recent SasPay payment
+        if (externalRef && TX_REFERENCE_REGEX.test(externalRef)) {
+          if (consumedTxIds.has(externalRef)) {
+            res.status(409).json({ error: 'Cette référence de paiement SasPay a déjà été utilisée.' });
+            return;
+          }
+          const direct = await verifySaspayTransactionById(secretKey, externalRef);
+          if (direct.verified) {
+            if (consumedTxIds.has(direct.paymentId)) {
+              res.status(409).json({ error: 'Cette référence de paiement SasPay a déjà été utilisée.' });
+              return;
+            }
+            resolvedPaymentRef = direct.paymentId;
+          } else {
+            const auto = await detectRecentSaspayPaymentForCheckout(secretKey, checkout);
+            if (!auto.verified || !auto.paymentId) {
+              res.status(402).json({
+                error: `Paiement SasPay non encore confirmé (statut : ${direct.statusText}). Finalisez le paiement puis réessayez.`,
+              });
+              return;
+            }
+            resolvedPaymentRef = auto.paymentId;
+          }
+        } else {
+          const auto = await detectRecentSaspayPaymentForCheckout(secretKey, checkout);
+          if (!auto.verified || !auto.paymentId) {
+            res.status(402).json({
+              error: 'Paiement SasPay en attente de confirmation. Dès validation sur SasPay, l’activation sera automatique.',
+            });
+            return;
+          }
+          resolvedPaymentRef = auto.paymentId;
+        }
+      } else if (!externalRef || !/^[a-zA-Z0-9._:-]{6,120}$/.test(externalRef)) {
         res.status(400).json({
           error:
             'Veuillez saisir une référence de transaction SasPay valide (minimum 6 caractères alphanumériques).',
         });
+        return;
+      } else if (consumedTxIds.has(externalRef)) {
+        res.status(409).json({ error: 'Cette référence de paiement SasPay a déjà été utilisée.' });
         return;
       }
     } else if (checkout.mode === 'preview') {
@@ -740,24 +1303,13 @@ async function startServer() {
       }
     }
 
-    const record = getOrCreateWorkspaceRecord(session.workspaceId);
-    const now = new Date();
-    const expiresAt = new Date(now.getTime() + 365 * 24 * 60 * 60 * 1000).toISOString();
-
-    const activated: SubscriptionRecord = {
-      ...record,
-      plan: 'ANNUAL_PRO',
-      activatedAt: now.toISOString(),
-      expiresAt,
-      lastPaymentRef: externalRef || checkout.reference,
-      lastPaymentProvider: checkout.provider,
+    const activated = activateWorkspaceSubscription({
+      workspaceId: session.workspaceId,
+      paymentRef: resolvedPaymentRef,
+      provider: checkout.provider,
       activatedByEmail: session.email || null,
-      updatedAt: now.toISOString(),
-    };
-
-    subscriptionStore.set(session.workspaceId, activated);
-    pendingCheckouts.delete(reference);
-    persistSubscriptions();
+      checkoutRefToRemove: reference,
+    });
 
     res.json({
       activated: true,

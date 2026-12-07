@@ -353,7 +353,7 @@ export const InventoryPrintModal: React.FC<InventoryPrintModalProps> = ({
                 onClick={() => setSheetMode('counting')}
                 className={`flex items-center gap-1 px-2.5 py-1 rounded-md font-medium transition-colors whitespace-nowrap ${
                   sheetMode === 'counting'
-                    ? 'bg-cyan-500 text-slate-950 font-bold'
+                    ? 'bg-white text-slate-950 font-bold'
                     : 'text-slate-400 hover:text-white'
                 }`}
               >

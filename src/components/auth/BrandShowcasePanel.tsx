@@ -19,7 +19,7 @@ export const BrandLogo: React.FC<{ compact?: boolean }> = ({ compact = false }) 
           src={logo.imageUrl}
           alt={logo.altText}
           referrerPolicy="no-referrer"
-          className={`${compact ? 'w-9 h-9' : 'w-10 h-10'} rounded-xl object-contain border border-slate-800 bg-slate-950 p-1 shrink-0`}
+          className={`${compact ? 'w-9 h-9' : 'w-10 h-10'} rounded-xl object-contain border border-white/15 bg-white p-1 shrink-0`}
         />
       ) : (
         <div
@@ -50,8 +50,14 @@ export const BrandShowcasePanel: React.FC = () => {
     <>
       <aside
         aria-label="Présentation de la plateforme"
-        className="bg-slate-900 border border-slate-800 rounded-2xl p-6 sm:p-8 lg:p-10 flex flex-col justify-between gap-8 shadow-xl h-full"
+        className="bg-slate-900 border border-white/10 rounded-2xl p-6 sm:p-8 lg:p-10 flex flex-col justify-between gap-8 shadow-2xl h-full relative overflow-hidden"
       >
+        <div
+          className="absolute inset-x-0 top-0 h-1"
+          style={{ backgroundColor: colors.primary }}
+          aria-hidden="true"
+        />
+
         <div className="space-y-6">
           <div className="hidden lg:block">
             <BrandLogo />
@@ -69,18 +75,27 @@ export const BrandShowcasePanel: React.FC = () => {
           <ul className="space-y-3 pt-1">
             {benefits.map((benefit, index) => {
               const Icon = BENEFIT_ICONS[benefit.icon];
-              const accentColor = index === 1 ? colors.secondary : colors.primary;
+              const isWhiteContrast = index === 1;
               return (
                 <li
                   key={benefit.id}
-                  className="flex items-start gap-3.5 p-3.5 rounded-xl bg-slate-950/70 border border-slate-800/80"
+                  className="flex items-start gap-3.5 p-3.5 rounded-xl bg-slate-950/90 border border-white/10"
                 >
                   <div
-                    className="w-10 h-10 rounded-lg flex items-center justify-center shrink-0"
-                    style={{
-                      backgroundColor: colors.secondarySoft,
-                      color: accentColor,
-                    }}
+                    className="w-10 h-10 rounded-lg flex items-center justify-center shrink-0 border"
+                    style={
+                      isWhiteContrast
+                        ? {
+                            backgroundColor: '#ffffff',
+                            color: '#060608',
+                            borderColor: '#ffffff',
+                          }
+                        : {
+                            backgroundColor: colors.secondarySoft,
+                            color: colors.primary,
+                            borderColor: 'rgba(255,255,255,0.08)',
+                          }
+                    }
                   >
                     <Icon className="w-5 h-5" />
                   </div>
@@ -94,18 +109,18 @@ export const BrandShowcasePanel: React.FC = () => {
           </ul>
         </div>
 
-        <div className="pt-5 border-t border-slate-800 space-y-2.5 text-xs text-slate-400">
-          <div className="flex items-center gap-2 text-slate-300 font-medium">
+        <div className="pt-5 border-t border-white/10 space-y-2.5 text-xs text-slate-400">
+          <div className="flex items-center gap-2 text-white font-medium">
             <ShieldCheck className="w-4 h-4 shrink-0" style={{ color: colors.primary }} />
             <span>{footerText}</span>
           </div>
-          <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-400">
             <span>{legalNotice}</span>
             <div className="flex items-center gap-3">
               <button
                 type="button"
                 onClick={() => setLegalTab('privacy')}
-                className="text-slate-400 hover:text-white underline-offset-2 hover:underline transition-colors"
+                className="text-slate-300 hover:text-white underline-offset-2 hover:underline transition-colors"
               >
                 Politique de confidentialité
               </button>
@@ -113,7 +128,7 @@ export const BrandShowcasePanel: React.FC = () => {
               <button
                 type="button"
                 onClick={() => setLegalTab('terms')}
-                className="text-slate-400 hover:text-white underline-offset-2 hover:underline transition-colors"
+                className="text-slate-300 hover:text-white underline-offset-2 hover:underline transition-colors"
               >
                 Conditions d&apos;utilisation
               </button>
