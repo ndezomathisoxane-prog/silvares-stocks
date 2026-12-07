@@ -9,6 +9,7 @@ import {
   RegisterOrganizationPayload,
 } from '../services/authService';
 import {
+  extractFirebaseErrorCode,
   formatFirebaseAuthError,
   googleAccountSignIn,
 } from '../services/firebase';
@@ -34,7 +35,7 @@ export interface AuthContextType {
     password: string,
     rememberMe?: boolean
   ) => Promise<{ ok: boolean; error?: string }>;
-  loginWithGoogle: () => Promise<{ ok: boolean; error?: string }>;
+  loginWithGoogle: () => Promise<{ ok: boolean; error?: string; errorCode?: string }>;
   registerOrganization: (
     payload: RegisterOrganizationPayload
   ) => Promise<{ ok: boolean; error?: string }>;
@@ -268,7 +269,11 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       setOrganisation(authOrg);
       return { ok: true };
     } catch (err) {
-      return { ok: false, error: formatFirebaseAuthError(err) };
+      return {
+        ok: false,
+        error: formatFirebaseAuthError(err),
+        errorCode: extractFirebaseErrorCode(err),
+      };
     } finally {
       setIsLoading(false);
     }

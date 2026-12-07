@@ -4,7 +4,12 @@ import {
   onAuthStateChanged,
   signInWithPopup,
 } from 'firebase/auth';
-import { DRIVE_SCOPES, auth, formatFirebaseAuthError, googleProvider } from './firebase';
+import {
+  DRIVE_SCOPES,
+  FirebaseAuthServiceError,
+  auth,
+  googleProvider,
+} from './firebase';
 
 export { DRIVE_SCOPES };
 
@@ -56,7 +61,10 @@ export const googleDriveSignIn = async (): Promise<{
     cachedAccessToken = credential.accessToken;
     return { user: result.user, accessToken: cachedAccessToken };
   } catch (err) {
-    throw new Error(formatFirebaseAuthError(err));
+    if (err instanceof FirebaseAuthServiceError) {
+      throw err;
+    }
+    throw new FirebaseAuthServiceError(err);
   } finally {
     isSigningIn = false;
   }

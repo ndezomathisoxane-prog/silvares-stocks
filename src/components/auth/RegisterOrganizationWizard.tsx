@@ -1,6 +1,5 @@
 import React, { useState } from 'react';
 import {
-  AlertCircle,
   ArrowLeft,
   ArrowRight,
   Building2,
@@ -25,6 +24,7 @@ import {
   validatePhone,
 } from '../../utils/authValidation';
 import { GoogleSignInButton } from '../drive/GoogleSignInButton';
+import { FirebaseAuthErrorBanner } from './FirebaseAuthErrorBanner';
 
 interface RegisterOrganizationWizardProps {
   onGoToLogin: () => void;
@@ -72,6 +72,23 @@ export const RegisterOrganizationWizard: React.FC<RegisterOrganizationWizardProp
   const [step, setStep] = useState<1 | 2>(1);
   const [isGoogleLoading, setIsGoogleLoading] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
+  const [submitErrorCode, setSubmitErrorCode] = useState<string | null>(null);
+
+  const handleGoogleLogin = async () => {
+    if (isLoading || isGoogleLoading) return;
+    setSubmitError(null);
+    setSubmitErrorCode(null);
+    setIsGoogleLoading(true);
+    try {
+      const res = await loginWithGoogle();
+      if (!res.ok) {
+        setSubmitError(res.error || 'Échec de connexion avec Google.');
+        setSubmitErrorCode(res.errorCode || null);
+      }
+    } finally {
+      setIsGoogleLoading(false);
+    }
+  };
 
   // Étape 1 : Informations de l'organisation
   const [orgName, setOrgName] = useState('');
@@ -261,13 +278,12 @@ export const RegisterOrganizationWizard: React.FC<RegisterOrganizationWizardProp
       </div>
 
       {submitError && (
-        <div
-          role="alert"
-          className="p-3.5 rounded-xl bg-rose-950/40 border border-rose-500/40 text-xs text-rose-200 flex items-start gap-2.5"
-        >
-          <AlertCircle className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" />
-          <span>{submitError}</span>
-        </div>
+        <FirebaseAuthErrorBanner
+          message={submitError}
+          errorCode={submitErrorCode}
+          onRetry={() => void handleGoogleLogin()}
+          isRetrying={isGoogleLoading}
+        />
       )}
 
       {step === 1 ? (
@@ -817,19 +833,7 @@ export const RegisterOrganizationWizard: React.FC<RegisterOrganizationWizardProp
           <GoogleSignInButton
             isLoading={isGoogleLoading}
             label="Continuer avec Google"
-            onClick={async () => {
-              if (isLoading || isGoogleLoading) return;
-              setSubmitError(null);
-              setIsGoogleLoading(true);
-              try {
-                const res = await loginWithGoogle();
-                if (!res.ok) {
-                  setSubmitError(res.error || 'Échec de connexion avec Google.');
-                }
-              } finally {
-                setIsGoogleLoading(false);
-              }
-            }}
+            onClick={() => void handleGoogleLogin()}
           />
         </div>
       </div>

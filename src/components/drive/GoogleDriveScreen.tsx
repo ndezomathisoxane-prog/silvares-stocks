@@ -40,6 +40,8 @@ import {
   uploadDriveFile,
 } from '../../services/googleDriveService';
 import { GoogleSignInButton } from './GoogleSignInButton';
+import { extractFirebaseErrorCode } from '../../services/firebase';
+import { FirebaseAuthErrorBanner } from '../auth/FirebaseAuthErrorBanner';
 
 type MimeFilter = 'all' | 'folders' | 'json' | 'spreadsheets' | 'documents';
 
@@ -140,18 +142,23 @@ export const GoogleDriveScreen: React.FC = () => {
   const [notice, setNotice] = useState<{
     type: 'success' | 'error';
     text: string;
+    errorCode?: string;
   } | null>(null);
 
   const localUploadRef = useRef<HTMLInputElement | null>(null);
 
   const currentFolder = folderStack[folderStack.length - 1];
 
-  const showNotice = useCallback((type: 'success' | 'error', text: string) => {
-    setNotice({ type, text });
-    setTimeout(() => {
-      setNotice((prev) => (prev?.text === text ? null : prev));
-    }, 5000);
-  }, []);
+  const showNotice = useCallback(
+    (type: 'success' | 'error', text: string, errorCode?: string) => {
+      setNotice({ type, text, errorCode });
+      if (errorCode === 'auth/unauthorized-domain') return;
+      setTimeout(() => {
+        setNotice((prev) => (prev?.text === text ? null : prev));
+      }, 5000);
+    },
+    []
+  );
 
   const loadFiles = useCallback(async () => {
     if (!getDriveAccessToken()) {
@@ -212,11 +219,13 @@ export const GoogleDriveScreen: React.FC = () => {
         `Compte Google Drive connecté (${user.email || user.displayName || 'utilisateur'}).`
       );
     } catch (err) {
+      const errorCode = extractFirebaseErrorCode(err);
       showNotice(
         'error',
         err instanceof Error
           ? err.message
-          : 'Échec de connexion à Google Drive. Vérifiez que les fenêtres pop-up sont autorisées.'
+          : 'Échec de connexion à Google Drive. Vérifiez que les fenêtres pop-up sont autorisées.',
+        errorCode || undefined
       );
     } finally {
       setIsSigningIn(false);
@@ -592,32 +601,41 @@ export const GoogleDriveScreen: React.FC = () => {
         )}
       </div>
 
-      {notice && (
-        <div
-          role={notice.type === 'error' ? 'alert' : 'status'}
-          className={`p-3.5 rounded-xl border text-xs flex items-center justify-between gap-3 ${
-            notice.type === 'success'
-              ? 'bg-emerald-950/40 border-emerald-500/40 text-emerald-200'
-              : 'bg-rose-950/40 border-rose-500/40 text-rose-200'
-          }`}
-        >
-          <div className="flex items-center gap-2.5">
-            {notice.type === 'success' ? (
-              <Check className="w-4 h-4 text-emerald-400 shrink-0" />
-            ) : (
-              <AlertCircle className="w-4 h-4 text-rose-400 shrink-0" />
-            )}
-            <span>{notice.text}</span>
-          </div>
-          <button
-            type="button"
-            onClick={() => setNotice(null)}
-            className="text-slate-400 hover:text-white p-0.5"
+      {notice &&
+        (notice.type === 'error' &&
+        notice.errorCode === 'auth/unauthorized-domain' ? (
+          <FirebaseAuthErrorBanner
+            message={notice.text}
+            errorCode={notice.errorCode}
+            onRetry={() => void handleGoogleSignIn()}
+            isRetrying={isSigningIn}
+          />
+        ) : (
+          <div
+            role={notice.type === 'error' ? 'alert' : 'status'}
+            className={`p-3.5 rounded-xl border text-xs flex items-center justify-between gap-3 ${
+              notice.type === 'success'
+                ? 'bg-emerald-950/40 border-emerald-500/40 text-emerald-200'
+                : 'bg-rose-950/40 border-rose-500/40 text-rose-200'
+            }`}
           >
-            <X className="w-3.5 h-3.5" />
-          </button>
-        </div>
-      )}
+            <div className="flex items-center gap-2.5">
+              {notice.type === 'success' ? (
+                <Check className="w-4 h-4 text-emerald-400 shrink-0" />
+              ) : (
+                <AlertCircle className="w-4 h-4 text-rose-400 shrink-0" />
+              )}
+              <span>{notice.text}</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setNotice(null)}
+              className="text-slate-400 hover:text-white p-0.5"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        ))}
 
       {/* AUTH REQUIRED VIEW */}
       {needsAuth ? (

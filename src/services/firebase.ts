@@ -51,11 +51,33 @@ googleProvider.setCustomParameters({
   prompt: 'select_account',
 });
 
+export function getCurrentAuthHostname(): string {
+  if (typeof window === 'undefined') return '';
+  return window.location.hostname || '';
+}
+
+export function getFirebaseProjectId(): string {
+  const raw = String(firebaseConfig.projectId || '').trim();
+  return /^[a-z0-9-]+$/i.test(raw) ? raw : '';
+}
+
+export function getFirebaseAuthorizedDomainsUrl(): string {
+  const projectId = getFirebaseProjectId();
+  if (!projectId) {
+    return 'https://console.firebase.google.com/';
+  }
+  return `https://console.firebase.google.com/project/${encodeURIComponent(projectId)}/authentication/settings`;
+}
+
+export function extractFirebaseErrorCode(error: unknown): string {
+  if (typeof error === 'object' && error !== null && 'code' in error) {
+    return String((error as { code?: unknown }).code || '');
+  }
+  return '';
+}
+
 export function formatFirebaseAuthError(error: unknown): string {
-  const code =
-    typeof error === 'object' && error !== null && 'code' in error
-      ? String((error as { code?: unknown }).code || '')
-      : '';
+  const code = extractFirebaseErrorCode(error);
   const rawMessage = error instanceof Error ? error.message : String(error || '');
 
   switch (code) {
@@ -65,7 +87,7 @@ export function formatFirebaseAuthError(error: unknown): string {
     case 'auth/cancelled-popup-request':
       return 'La fenêtre de connexion Google a été fermée avant la fin de l’authentification.';
     case 'auth/unauthorized-domain':
-      return `Ce domaine (${typeof window !== 'undefined' ? window.location.hostname : ''}) n’est pas encore autorisé dans Firebase Auth → Settings → Authorized domains.`;
+      return `Ce domaine (${getCurrentAuthHostname()}) n’est pas encore autorisé dans Firebase Auth → Settings → Authorized domains.`;
     case 'auth/operation-not-allowed':
       return 'La connexion Google n’est pas activée dans Firebase Authentication → Sign-in method.';
     case 'auth/account-exists-with-different-credential':
@@ -76,6 +98,22 @@ export function formatFirebaseAuthError(error: unknown): string {
       return 'Impossible de joindre les serveurs Google. Vérifiez votre connexion Internet.';
     default:
       return rawMessage || 'Impossible de finaliser la connexion avec Google.';
+  }
+}
+
+export class FirebaseAuthServiceError extends Error {
+  code: string;
+  hostname: string;
+  projectId: string;
+  consoleAuthUrl: string;
+
+  constructor(originalError: unknown) {
+    super(formatFirebaseAuthError(originalError));
+    this.name = 'FirebaseAuthServiceError';
+    this.code = extractFirebaseErrorCode(originalError);
+    this.hostname = getCurrentAuthHostname();
+    this.projectId = getFirebaseProjectId();
+    this.consoleAuthUrl = getFirebaseAuthorizedDomainsUrl();
   }
 }
 
@@ -91,7 +129,10 @@ export async function googleAccountSignIn(): Promise<{
       accessToken: credential?.accessToken ?? null,
     };
   } catch (error) {
-    throw new Error(formatFirebaseAuthError(error));
+    if (error instanceof FirebaseAuthServiceError) {
+      throw error;
+    }
+    throw new FirebaseAuthServiceError(error);
   }
 }
 

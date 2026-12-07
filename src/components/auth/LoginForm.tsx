@@ -1,6 +1,5 @@
 import React, { useState } from 'react';
 import {
-  AlertCircle,
   Eye,
   EyeOff,
   Loader2,
@@ -13,6 +12,7 @@ import { useBrandConfig } from '../../config/brand.config';
 import { useAuth } from '../../context/AuthContext';
 import { validateLoginIdentifier } from '../../utils/authValidation';
 import { GoogleSignInButton } from '../drive/GoogleSignInButton';
+import { FirebaseAuthErrorBanner } from './FirebaseAuthErrorBanner';
 
 interface LoginFormProps {
   onGoToRegister: () => void;
@@ -40,6 +40,7 @@ export const LoginForm: React.FC<LoginFormProps> = ({
   const [touchedPassword, setTouchedPassword] = useState(false);
   const [isGoogleLoading, setIsGoogleLoading] = useState(false);
   const [serverError, setServerError] = useState<string | null>(null);
+  const [serverErrorCode, setServerErrorCode] = useState<string | null>(null);
 
   const emailError = touchedEmail ? validateLoginIdentifier(email) : null;
   const passwordError =
@@ -48,11 +49,13 @@ export const LoginForm: React.FC<LoginFormProps> = ({
   const handleGoogleLogin = async () => {
     if (isLoading || isGoogleLoading) return;
     setServerError(null);
+    setServerErrorCode(null);
     setIsGoogleLoading(true);
     try {
       const res = await loginWithGoogle();
       if (!res.ok) {
         setServerError(res.error || 'Échec de connexion avec Google.');
+        setServerErrorCode(res.errorCode || null);
       }
     } finally {
       setIsGoogleLoading(false);
@@ -66,6 +69,7 @@ export const LoginForm: React.FC<LoginFormProps> = ({
     setTouchedEmail(true);
     setTouchedPassword(true);
     setServerError(null);
+    setServerErrorCode(null);
 
     const idErr = validateLoginIdentifier(email);
     const pwdErr = !password.trim() ? 'Le mot de passe est obligatoire.' : null;
@@ -93,13 +97,12 @@ export const LoginForm: React.FC<LoginFormProps> = ({
       </div>
 
       {serverError && (
-        <div
-          role="alert"
-          className="p-3.5 rounded-xl bg-rose-950/40 border border-rose-500/40 text-xs text-rose-200 flex items-start gap-2.5"
-        >
-          <AlertCircle className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" />
-          <span>{serverError}</span>
-        </div>
+        <FirebaseAuthErrorBanner
+          message={serverError}
+          errorCode={serverErrorCode}
+          onRetry={() => void handleGoogleLogin()}
+          isRetrying={isGoogleLoading}
+        />
       )}
 
       <form onSubmit={handleSubmit} noValidate className="space-y-4">
