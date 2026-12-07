@@ -276,7 +276,7 @@ export const StockScreen: React.FC = () => {
             className="flex items-center gap-1.5 px-3 py-1.5 bg-slate-900 hover:bg-slate-800 border border-emerald-500/40 rounded-lg text-xs font-semibold text-emerald-400 hover:text-emerald-300 transition-colors whitespace-nowrap"
           >
             <ArrowDownRight className="w-3.5 h-3.5" />
-            <span>Entrée / Sortie</span>
+            <span>Bordereau Entrée / Sortie</span>
           </button>
 
           <button
@@ -772,7 +772,7 @@ export const StockScreen: React.FC = () => {
                   className="flex items-center gap-1.5 px-3 py-1.5 bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-xs rounded-lg transition-colors whitespace-nowrap"
                 >
                   <ArrowDownRight className="w-3.5 h-3.5" />
-                  <span>Nouvelle Entrée (+)</span>
+                  <span>Bordereau d&apos;Entrée (+)</span>
                 </button>
                 <button
                   type="button"
@@ -780,7 +780,7 @@ export const StockScreen: React.FC = () => {
                   className="flex items-center gap-1.5 px-3 py-1.5 bg-white hover:bg-slate-200 text-slate-950 font-bold text-xs rounded-lg transition-colors whitespace-nowrap"
                 >
                   <ArrowUpRight className="w-3.5 h-3.5" />
-                  <span>Nouvelle Sortie (-)</span>
+                  <span>Bordereau de Sortie (-)</span>
                 </button>
               </div>
             </div>
@@ -896,7 +896,7 @@ export const StockScreen: React.FC = () => {
                     className="inline-flex items-center gap-1.5 px-4 py-2 bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-xs rounded-lg transition-colors"
                   >
                     <ArrowDownRight className="w-4 h-4" />
-                    <span>Enregistrer une entrée</span>
+                    <span>Créer un bordereau d&apos;entrée</span>
                   </button>
                   <button
                     type="button"
@@ -904,7 +904,7 @@ export const StockScreen: React.FC = () => {
                     className="inline-flex items-center gap-1.5 px-4 py-2 bg-white hover:bg-slate-200 text-slate-950 font-bold text-xs rounded-lg transition-colors"
                   >
                     <ArrowUpRight className="w-4 h-4" />
-                    <span>Enregistrer une sortie</span>
+                    <span>Créer un bordereau de sortie</span>
                   </button>
                 </div>
               </div>

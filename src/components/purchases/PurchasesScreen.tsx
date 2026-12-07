@@ -157,14 +157,14 @@ export const PurchasesScreen: React.FC = () => {
     doc.setFillColor(15, 23, 42);
     doc.rect(0, 0, pageWidth, 30, 'F');
 
-    doc.setTextColor(16, 185, 129);
+    doc.setTextColor(249, 115, 22);
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(14);
     doc.text(sanitizePdfText(organization.tradeName.toUpperCase()), margin, 11);
 
     doc.setTextColor(255, 255, 255);
     doc.setFontSize(11);
-    doc.text(`BON DE COMMANDE FOURNISSEUR · ${order.orderNumber}`, margin, 18);
+    doc.text(`BORDEREAU D'ACHAT FOURNISSEUR · ${order.orderNumber}`, margin, 18);
 
     doc.setFont('helvetica', 'normal');
     doc.setFontSize(8.5);
@@ -289,7 +289,7 @@ export const PurchasesScreen: React.FC = () => {
             }}
             className="flex items-center gap-1.5 px-3 py-1.5 bg-slate-800 hover:bg-slate-700/80 border border-slate-700 rounded-lg text-xs font-medium text-slate-300 hover:text-white transition-colors whitespace-nowrap"
           >
-            <Truck className="w-3.5 h-3.5 text-cyan-400" />
+            <Truck className="w-3.5 h-3.5 text-emerald-400" />
             <span>Nouveau Fournisseur</span>
           </button>
 
@@ -303,7 +303,7 @@ export const PurchasesScreen: React.FC = () => {
             className="flex items-center gap-1.5 px-3.5 py-1.5 bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold rounded-lg text-xs transition-colors shadow-sm whitespace-nowrap"
           >
             <Plus className="w-4 h-4" />
-            <span>Nouveau Bon de Commande</span>
+            <span>Nouveau Bordereau d&apos;Achat</span>
           </button>
         </div>
       </div>
@@ -316,13 +316,13 @@ export const PurchasesScreen: React.FC = () => {
             {formatMoney(totalPurchaseVolume)}
           </div>
           <div className="text-[10px] text-slate-500 mt-0.5">
-            {nonCancelledOrders.length} bon(s) actif(s)
+            {nonCancelledOrders.length} bordereau(x) actif(s)
           </div>
         </div>
 
         <div className="p-3.5 bg-slate-900 border border-slate-800 rounded-xl">
           <span className="text-[11px] font-medium text-slate-400">Commandes en Attente</span>
-          <div className="text-lg font-bold font-mono text-cyan-400 tabular-nums mt-0.5">
+          <div className="text-lg font-bold font-mono text-white tabular-nums mt-0.5">
             {formatMoney(pendingValue)}
           </div>
           <div className="text-[10px] text-slate-500 mt-0.5">
@@ -373,7 +373,7 @@ export const PurchasesScreen: React.FC = () => {
           }`}
         >
           <ShoppingCart className="w-3.5 h-3.5" />
-          <span>Bons de Commande & Réceptions ({scopedOrders.length})</span>
+          <span>Bordereaux d&apos;Achat &amp; Réceptions ({scopedOrders.length})</span>
         </button>
 
         <button
@@ -435,7 +435,7 @@ export const PurchasesScreen: React.FC = () => {
             <div className="p-12 text-center space-y-3">
               <ShoppingCart className="w-8 h-8 text-slate-600 mx-auto" />
               <div className="text-xs text-slate-400">
-                Aucun bon de commande trouvé pour ces critères.
+                Aucun bordereau d&apos;achat trouvé pour ces critères.
               </div>
               <button
                 type="button"
@@ -445,7 +445,7 @@ export const PurchasesScreen: React.FC = () => {
                 }}
                 className="px-4 py-1.5 bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-xs rounded-lg transition-colors"
               >
-                Créer un bon de commande
+                Créer un bordereau d&apos;achat
               </button>
             </div>
           ) : (
@@ -504,7 +504,7 @@ export const PurchasesScreen: React.FC = () => {
                               </span>
                             )}
                             {po.status === 'COMMANDE' && (
-                              <span className="inline-flex items-center gap-1 text-[11px] font-medium text-cyan-400 whitespace-nowrap">
+                              <span className="inline-flex items-center gap-1 text-[11px] font-medium text-white whitespace-nowrap">
                                 <Clock className="w-3.5 h-3.5" />
                                 <span>Commandé</span>
                               </span>
@@ -559,7 +559,7 @@ export const PurchasesScreen: React.FC = () => {
                       <div className="flex items-start justify-between gap-3 pb-3 border-b border-slate-800">
                         <div>
                           <div className="text-[11px] text-slate-400">
-                            Bon de commande fournisseur
+                            Bordereau d&apos;achat fournisseur
                           </div>
                           <h3 className="text-base font-extrabold font-mono text-white mt-0.5">
                             {selectedOrder.orderNumber}
@@ -576,7 +576,7 @@ export const PurchasesScreen: React.FC = () => {
                             <button
                               type="button"
                               onClick={() => setEditingOrder(selectedOrder)}
-                              className="flex items-center gap-1.5 px-3 py-1.5 bg-slate-800 hover:bg-slate-700 border border-slate-700 rounded-lg text-xs font-semibold text-cyan-300 transition-colors whitespace-nowrap shrink-0"
+                              className="flex items-center gap-1.5 px-3 py-1.5 bg-slate-800 hover:bg-slate-700 border border-white/15 rounded-lg text-xs font-semibold text-white transition-colors whitespace-nowrap shrink-0"
                             >
                               <Edit2 className="w-3.5 h-3.5" />
                               <span>Modifier</span>
@@ -585,10 +585,10 @@ export const PurchasesScreen: React.FC = () => {
                           <button
                             type="button"
                             onClick={() => handleExportOrderPdf(selectedOrder)}
-                            className="flex items-center gap-1.5 px-3 py-1.5 bg-slate-800 hover:bg-slate-700 border border-slate-700 rounded-lg text-xs font-semibold text-white transition-colors whitespace-nowrap shrink-0"
+                            className="flex items-center gap-1.5 px-3 py-1.5 bg-slate-800 hover:bg-slate-700 border border-white/15 rounded-lg text-xs font-semibold text-white transition-colors whitespace-nowrap shrink-0"
                           >
                             <FileDown className="w-3.5 h-3.5 text-emerald-400" />
-                            <span>Bon PDF</span>
+                            <span>Bordereau PDF</span>
                           </button>
                         </div>
                       </div>
@@ -717,10 +717,10 @@ export const PurchasesScreen: React.FC = () => {
                             onClick={() =>
                               updatePurchaseOrderStatus(selectedOrder.id, 'COMMANDE')
                             }
-                            className="flex items-center gap-1.5 px-3 py-1.5 bg-cyan-500/20 hover:bg-cyan-500/30 border border-cyan-500/30 text-cyan-300 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap"
+                            className="flex items-center gap-1.5 px-3 py-1.5 bg-white hover:bg-slate-200 text-slate-950 text-xs font-bold rounded-lg transition-colors whitespace-nowrap"
                           >
                             <Send className="w-3.5 h-3.5" />
-                            <span>Valider Commande</span>
+                            <span>Valider Bordereau</span>
                           </button>
                         )}
 

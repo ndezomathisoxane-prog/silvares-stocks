@@ -1,4 +1,4 @@
-import React, { useState, useRef } from 'react';
+import React, { useState, useRef, useEffect } from 'react';
 import { useApp } from '../../context/AppContext';
 import {
   TrendingUp,
@@ -12,6 +12,9 @@ import {
   LineChart as LineChartIcon,
   FileDown,
   Loader2,
+  ChevronDown,
+  FileSpreadsheet,
+  FileText,
 } from 'lucide-react';
 import {
   ResponsiveContainer,
@@ -26,6 +29,33 @@ import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
 
 const sanitizePdfText = (value: string): string => value.replace(/[\u00A0\u202F]/g, ' ');
+
+const escapeCsvCell = (val: unknown): string => {
+  const str = String(val ?? '');
+  if (/[;"\n\r,]/.test(str)) {
+    return `"${str.replace(/"/g, '""')}"`;
+  }
+  return str;
+};
+
+const formatCsvTable = (headers: string[], rows: unknown[][]): string => {
+  return [
+    headers.map(escapeCsvCell).join(';'),
+    ...rows.map((r) => r.map(escapeCsvCell).join(';')),
+  ].join('\r\n');
+};
+
+const triggerFileDownload = (filename: string, content: string, mimeType: string) => {
+  const blob = new Blob([content], { type: mimeType });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = filename;
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  URL.revokeObjectURL(url);
+};
 
 export const AnalyticsScreen: React.FC = () => {
   const {
@@ -42,7 +72,19 @@ export const AnalyticsScreen: React.FC = () => {
   const [period, setPeriod] = useState<'today' | '7days' | '30days' | 'all'>('30days');
   const [chartMetric, setChartMetric] = useState<'revenue' | 'units'>('revenue');
   const [isExportingPdf, setIsExportingPdf] = useState(false);
+  const [showExportMenu, setShowExportMenu] = useState(false);
   const chartContainerRef = useRef<HTMLDivElement>(null);
+  const exportMenuRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const handleClickOutside = (e: MouseEvent) => {
+      if (exportMenuRef.current && !exportMenuRef.current.contains(e.target as Node)) {
+        setShowExportMenu(false);
+      }
+    };
+    document.addEventListener('mousedown', handleClickOutside);
+    return () => document.removeEventListener('mousedown', handleClickOutside);
+  }, []);
 
   // Filter sales based on boutique and period
   const relevantSales = sales.filter((s) => {
@@ -309,7 +351,132 @@ export const AnalyticsScreen: React.FC = () => {
     }
   };
 
-  const handleExportPdf = async () => {
+  const handleExportCsv = (dataset: 'all' | 'stock' | 'sales') => {
+    setShowExportMenu(false);
+    const now = new Date();
+    const fileDate = now.toISOString().slice(0, 10);
+    const scopeLabel =
+      selectedBoutiqueId === 'all'
+        ? 'Toutes les boutiques'
+        : activeBoutique?.name || 'Boutique';
+
+    const stockHeaders = [
+      'SKU',
+      'Code-barres',
+      'Désignation',
+      'Catégorie',
+      'Unité',
+      'Fournisseur',
+      'Périmètre',
+      'Stock Actuel',
+      'Seuil Minimum',
+      'Statut Stock',
+      'Prix Achat HT',
+      'Prix Vente TTC',
+      'Valeur Stock Achat HT',
+      'Valeur Stock Vente TTC',
+    ];
+
+    const stockRows = products.map((p) => {
+      const qty = getProductStockInBoutique(p.id, selectedBoutiqueId);
+      const status = qty <= 0 ? 'Rupture' : qty <= p.minThreshold ? 'Critique' : 'Normal';
+      return [
+        p.sku,
+        p.barcode,
+        p.name,
+        p.category,
+        p.unit,
+        p.supplier,
+        scopeLabel,
+        qty,
+        p.minThreshold,
+        status,
+        p.purchasePrice,
+        p.sellingPrice,
+        qty * p.purchasePrice,
+        qty * p.sellingPrice,
+      ];
+    });
+
+    const salesHeaders = [
+      'N° Ticket',
+      'Date',
+      'Heure',
+      'Boutique',
+      'Vendeur',
+      'Client',
+      'Articles',
+      'Quantité Totale',
+      'Sous-total',
+      'Remise',
+      'TVA',
+      'Total TTC',
+      'Modes de Paiement',
+      'Montant Encaissé',
+      'Monnaie Rendue',
+    ];
+
+    const salesRows = relevantSales.map((s) => {
+      const bName = boutiques.find((b) => b.id === s.boutiqueId)?.name || s.boutiqueId;
+      const d = new Date(s.date);
+      const totalQty = s.items.reduce((sum, i) => sum + i.quantity, 0);
+      const itemsSummary = s.items.map((i) => `${i.quantity}x ${i.productName}`).join(' | ');
+      const paymentsSummary = s.payments
+        .map((p) => `${p.method.replace('_', ' ')} (${p.amount})`)
+        .join(' + ');
+
+      return [
+        s.ticketNumber,
+        d.toLocaleDateString('fr-FR'),
+        d.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' }),
+        bName,
+        s.sellerName,
+        s.customerName || 'Client Comptoir',
+        itemsSummary,
+        totalQty,
+        s.subtotal,
+        s.discountAmount,
+        s.vatAmount,
+        s.total,
+        paymentsSummary,
+        s.amountPaid,
+        s.changeReturned,
+      ];
+    });
+
+    if (dataset === 'stock') {
+      const csv = `\uFEFF${formatCsvTable(stockHeaders, stockRows)}`;
+      triggerFileDownload(`analytics-stock-${fileDate}.csv`, csv, 'text/csv;charset=utf-8;');
+      return;
+    }
+
+    if (dataset === 'sales') {
+      const csv = `\uFEFF${formatCsvTable(salesHeaders, salesRows)}`;
+      triggerFileDownload(
+        `analytics-ventes-${period}-${fileDate}.csv`,
+        csv,
+        'text/csv;charset=utf-8;'
+      );
+      return;
+    }
+
+    const combined = [
+      `SECTION;DONNEES DE STOCK (${scopeLabel})`,
+      formatCsvTable(stockHeaders, stockRows),
+      '',
+      `SECTION;DONNEES DES VENTES (${periodLabels[period]} - ${scopeLabel})`,
+      formatCsvTable(salesHeaders, salesRows),
+    ].join('\r\n');
+
+    triggerFileDownload(
+      `analytics-stock-et-ventes-${period}-${fileDate}.csv`,
+      `\uFEFF${combined}`,
+      'text/csv;charset=utf-8;'
+    );
+  };
+
+  const handleExportPdf = async (dataset: 'all' | 'stock' | 'sales' = 'all') => {
+    setShowExportMenu(false);
     setIsExportingPdf(true);
     try {
       const doc = new jsPDF({
@@ -338,18 +505,24 @@ export const AnalyticsScreen: React.FC = () => {
         minute: '2-digit',
       });
 
-      // Top Header Banner
-      doc.setFillColor(15, 23, 42);
+      // Top Header Banner (Black & Orange theme)
+      doc.setFillColor(10, 10, 14);
       doc.rect(0, 0, pageWidth, 32, 'F');
 
-      doc.setTextColor(16, 185, 129);
+      doc.setTextColor(249, 115, 22);
       doc.setFont('helvetica', 'bold');
       doc.setFontSize(14);
       doc.text(sanitizePdfText(organization.tradeName.toUpperCase()), margin, 11);
 
       doc.setTextColor(255, 255, 255);
       doc.setFontSize(11);
-      doc.text('RAPPORT ANALYTICS & PERFORMANCE DES VENTES', margin, 18);
+      const pdfTitle =
+        dataset === 'stock'
+          ? 'RAPPORT ANALYTICS — ÉTAT & VALORISATION DES STOCKS'
+          : dataset === 'sales'
+          ? 'RAPPORT ANALYTICS — PERFORMANCE DES VENTES'
+          : 'RAPPORT ANALYTICS — STOCKS & PERFORMANCE DES VENTES';
+      doc.text(pdfTitle, margin, 18);
 
       doc.setFont('helvetica', 'normal');
       doc.setFontSize(8.5);
@@ -381,227 +554,133 @@ export const AnalyticsScreen: React.FC = () => {
       );
 
       let cursorY = 38;
+      let sectionIndex = 1;
 
-      // Section 1: KPI Summary Table
-      doc.setTextColor(15, 23, 42);
-      doc.setFont('helvetica', 'bold');
-      doc.setFontSize(10);
-      doc.text('1. SYNTHÈSE DES INDICATEURS CLÉS (BI)', margin, cursorY);
-      cursorY += 3;
+      if (dataset === 'all' || dataset === 'sales') {
+        // KPI Summary Table
+        doc.setTextColor(15, 23, 42);
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(10);
+        doc.text(`${sectionIndex++}. SYNTHÈSE DES INDICATEURS CLÉS (BI)`, margin, cursorY);
+        cursorY += 3;
 
-      autoTable(doc, {
-        startY: cursorY,
-        head: [['Indicateur', 'Valeur', 'Détail / Observation']],
-        body: [
-          [
-            "Chiffre d'Affaires",
-            sanitizePdfText(formatMoney(totalRevenue)),
-            `${relevantSales.length} ticket(s) validé(s)`,
+        autoTable(doc, {
+          startY: cursorY,
+          head: [['Indicateur', 'Valeur', 'Détail / Observation']],
+          body: [
+            [
+              "Chiffre d'Affaires",
+              sanitizePdfText(formatMoney(totalRevenue)),
+              `${relevantSales.length} ticket(s) validé(s)`,
+            ],
+            [
+              'Marge Brute Réalisée',
+              sanitizePdfText(formatMoney(totalGrossMargin)),
+              `Taux de marge : ${grossMarginRate.toFixed(1)}%`,
+            ],
+            [
+              'Panier Moyen',
+              sanitizePdfText(formatMoney(averageBasket)),
+              'Par passage en caisse',
+            ],
+            [
+              'Rotation de Stock',
+              `${stockTurnoverRate}x`,
+              'CAMV / Valeur Stock Moyen',
+            ],
+            [
+              'Valorisation Stock Actuel',
+              sanitizePdfText(formatMoney(totalCurrentStockValuation)),
+              'Capital immobilisé en rayon (Achat HT)',
+            ],
           ],
-          [
-            'Marge Brute Réalisée',
-            sanitizePdfText(formatMoney(totalGrossMargin)),
-            `Taux de marge : ${grossMarginRate.toFixed(1)}%`,
-          ],
-          [
-            'Panier Moyen',
-            sanitizePdfText(formatMoney(averageBasket)),
-            'Par passage en caisse',
-          ],
-          [
-            'Rotation de Stock',
-            `${stockTurnoverRate}x`,
-            'CAMV / Valeur Stock Moyen',
-          ],
-          [
-            'Valorisation Stock Actuel',
-            sanitizePdfText(formatMoney(totalCurrentStockValuation)),
-            'Capital immobilisé en rayon (Achat HT)',
-          ],
-        ],
-        theme: 'grid',
-        headStyles: {
-          fillColor: [15, 23, 42],
-          textColor: [255, 255, 255],
-          fontSize: 8.5,
-        },
-        bodyStyles: {
-          fontSize: 8.5,
-          textColor: [15, 23, 42],
-        },
-        columnStyles: {
-          0: { fontStyle: 'bold' },
-          1: { halign: 'right', fontStyle: 'bold' },
-        },
-        margin: { left: margin, right: margin },
-      });
+          theme: 'grid',
+          headStyles: {
+            fillColor: [10, 10, 14],
+            textColor: [255, 255, 255],
+            fontSize: 8.5,
+          },
+          bodyStyles: {
+            fontSize: 8.5,
+            textColor: [15, 23, 42],
+          },
+          columnStyles: {
+            0: { fontStyle: 'bold' },
+            1: { halign: 'right', fontStyle: 'bold' },
+          },
+          margin: { left: margin, right: margin },
+        });
 
-      cursorY =
-        ((doc as unknown as { lastAutoTable?: { finalY: number } }).lastAutoTable?.finalY ||
-          cursorY) + 8;
+        cursorY =
+          ((doc as unknown as { lastAutoTable?: { finalY: number } }).lastAutoTable?.finalY ||
+            cursorY) + 8;
 
-      // Section 2: 7-Day Daily Sales Line Chart + Data Table
-      doc.setFont('helvetica', 'bold');
-      doc.setFontSize(10);
-      doc.setTextColor(15, 23, 42);
-      doc.text(
-        `2. VOLUME DES VENTES JOURNALIÈRES - 7 DERNIERS JOURS (${
-          chartMetric === 'revenue' ? "Chiffre d'affaires" : 'Articles & Tickets'
-        })`,
-        margin,
-        cursorY
-      );
-      cursorY += 3;
+        // 7-Day Daily Sales Line Chart + Data Table
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(10);
+        doc.setTextColor(15, 23, 42);
+        doc.text(
+          `${sectionIndex++}. VOLUME DES VENTES JOURNALIÈRES - 7 DERNIERS JOURS (${
+            chartMetric === 'revenue' ? "Chiffre d'affaires" : 'Articles & Tickets'
+          })`,
+          margin,
+          cursorY
+        );
+        cursorY += 3;
 
-      const chartImg = await renderChartToPngDataUrl();
-      if (chartImg) {
-        const imgHeight = Math.min(62, (chartImg.height / chartImg.width) * contentWidth);
-        if (cursorY + imgHeight > pageHeight - 20) {
-          doc.addPage();
-          cursorY = 16;
+        const chartImg = await renderChartToPngDataUrl();
+        if (chartImg) {
+          const imgHeight = Math.min(62, (chartImg.height / chartImg.width) * contentWidth);
+          if (cursorY + imgHeight > pageHeight - 20) {
+            doc.addPage();
+            cursorY = 16;
+          }
+          doc.setDrawColor(30, 41, 59);
+          doc.addImage(chartImg.dataUrl, 'PNG', margin, cursorY, contentWidth, imgHeight);
+          cursorY += imgHeight + 5;
         }
-        doc.setDrawColor(30, 41, 59);
-        doc.addImage(chartImg.dataUrl, 'PNG', margin, cursorY, contentWidth, imgHeight);
-        cursorY += imgHeight + 5;
-      }
 
-      autoTable(doc, {
-        startY: cursorY,
-        head: [['Jour', 'Tickets', 'Articles Vendus', "Chiffre d'Affaires"]],
-        body: [
-          ...dailySalesData.map((d) => [
-            sanitizePdfText(d.fullDate),
-            String(d.tickets),
-            `${d.units} unités`,
-            sanitizePdfText(formatMoney(d.revenue)),
-          ]),
-          [
-            'TOTAL 7 JOURS',
-            String(last7DaysTickets),
-            `${last7DaysUnits} unités`,
-            sanitizePdfText(formatMoney(last7DaysRevenue)),
+        autoTable(doc, {
+          startY: cursorY,
+          head: [['Jour', 'Tickets', 'Articles Vendus', "Chiffre d'Affaires"]],
+          body: [
+            ...dailySalesData.map((d) => [
+              sanitizePdfText(d.fullDate),
+              String(d.tickets),
+              `${d.units} unités`,
+              sanitizePdfText(formatMoney(d.revenue)),
+            ]),
+            [
+              'TOTAL 7 JOURS',
+              String(last7DaysTickets),
+              `${last7DaysUnits} unités`,
+              sanitizePdfText(formatMoney(last7DaysRevenue)),
+            ],
           ],
-        ],
-        theme: 'striped',
-        headStyles: {
-          fillColor: [16, 185, 129],
-          textColor: [15, 23, 42],
-          fontStyle: 'bold',
-          fontSize: 8.5,
-        },
-        bodyStyles: {
-          fontSize: 8.5,
-          textColor: [15, 23, 42],
-        },
-        columnStyles: {
-          1: { halign: 'center' },
-          2: { halign: 'center' },
-          3: { halign: 'right', fontStyle: 'bold' },
-        },
-        margin: { left: margin, right: margin },
-      });
+          theme: 'striped',
+          headStyles: {
+            fillColor: [249, 115, 22],
+            textColor: [10, 10, 14],
+            fontStyle: 'bold',
+            fontSize: 8.5,
+          },
+          bodyStyles: {
+            fontSize: 8.5,
+            textColor: [15, 23, 42],
+          },
+          columnStyles: {
+            1: { halign: 'center' },
+            2: { halign: 'center' },
+            3: { halign: 'right', fontStyle: 'bold' },
+          },
+          margin: { left: margin, right: margin },
+        });
 
-      cursorY =
-        ((doc as unknown as { lastAutoTable?: { finalY: number } }).lastAutoTable?.finalY ||
-          cursorY) + 8;
+        cursorY =
+          ((doc as unknown as { lastAutoTable?: { finalY: number } }).lastAutoTable?.finalY ||
+            cursorY) + 8;
 
-      // Section 3: Payment Channels Breakdown
-      if (cursorY > pageHeight - 55) {
-        doc.addPage();
-        cursorY = 16;
-      }
-
-      doc.setFont('helvetica', 'bold');
-      doc.setFontSize(10);
-      doc.setTextColor(15, 23, 42);
-      doc.text('3. RÉPARTITION DES MODES DE PAIEMENT', margin, cursorY);
-      cursorY += 3;
-
-      const paymentRows = [
-        { key: 'ESPECES', label: 'Espèces (Cash en Caisse)' },
-        { key: 'WAVE', label: 'Wave Sénégal (Mobile Money)' },
-        { key: 'ORANGE_MONEY', label: 'Orange Money & MoMo' },
-        { key: 'CARTE_BANCAIRE', label: 'Cartes Bancaires (TPE)' },
-        { key: 'CREDIT_CLIENT', label: 'Ventes à Crédit (Compte Client)' },
-      ].map((m) => {
-        const amt = paymentMethodTotals[m.key] || 0;
-        const pct = totalRevenue > 0 ? (amt / totalRevenue) * 100 : 0;
-        return [m.label, sanitizePdfText(formatMoney(amt)), `${pct.toFixed(1)}%`];
-      });
-
-      autoTable(doc, {
-        startY: cursorY,
-        head: [['Canal de Paiement', 'Montant Encaissé', 'Part (%)']],
-        body: paymentRows,
-        theme: 'grid',
-        headStyles: {
-          fillColor: [15, 23, 42],
-          textColor: [255, 255, 255],
-          fontSize: 8.5,
-        },
-        bodyStyles: {
-          fontSize: 8.5,
-          textColor: [15, 23, 42],
-        },
-        columnStyles: {
-          1: { halign: 'right', fontStyle: 'bold' },
-          2: { halign: 'right' },
-        },
-        margin: { left: margin, right: margin },
-      });
-
-      cursorY =
-        ((doc as unknown as { lastAutoTable?: { finalY: number } }).lastAutoTable?.finalY ||
-          cursorY) + 8;
-
-      // Section 4: Multi-Boutique Benchmark
-      if (cursorY > pageHeight - 55) {
-        doc.addPage();
-        cursorY = 16;
-      }
-
-      doc.setFont('helvetica', 'bold');
-      doc.setFontSize(10);
-      doc.setTextColor(15, 23, 42);
-      doc.text('4. BENCHMARK MULTI-BOUTIQUES', margin, cursorY);
-      cursorY += 3;
-
-      autoTable(doc, {
-        startY: cursorY,
-        head: [['Boutique / Dépôt', 'Ville', 'CA Total', 'Marge Brute', 'Taux Marge', 'Panier Moyen']],
-        body: boutiquePerformance.map((bp) => [
-          sanitizePdfText(bp.name),
-          sanitizePdfText(bp.city),
-          sanitizePdfText(formatMoney(bp.ca)),
-          sanitizePdfText(formatMoney(bp.margin)),
-          `${bp.marginRate.toFixed(1)}%`,
-          sanitizePdfText(formatMoney(bp.averageBasket)),
-        ]),
-        theme: 'striped',
-        headStyles: {
-          fillColor: [15, 23, 42],
-          textColor: [255, 255, 255],
-          fontSize: 8,
-        },
-        bodyStyles: {
-          fontSize: 8,
-          textColor: [15, 23, 42],
-        },
-        columnStyles: {
-          2: { halign: 'right', fontStyle: 'bold' },
-          3: { halign: 'right' },
-          4: { halign: 'right' },
-          5: { halign: 'right' },
-        },
-        margin: { left: margin, right: margin },
-      });
-
-      cursorY =
-        ((doc as unknown as { lastAutoTable?: { finalY: number } }).lastAutoTable?.finalY ||
-          cursorY) + 8;
-
-      // Section 5: Pareto Top Products
-      if (paretoProducts.length > 0) {
+        // Payment Channels Breakdown
         if (cursorY > pageHeight - 55) {
           doc.addPage();
           cursorY = 16;
@@ -610,23 +689,72 @@ export const AnalyticsScreen: React.FC = () => {
         doc.setFont('helvetica', 'bold');
         doc.setFontSize(10);
         doc.setTextColor(15, 23, 42);
-        doc.text('5. MATRICE PARETO - TOP PRODUITS', margin, cursorY);
+        doc.text(`${sectionIndex++}. RÉPARTITION DES MODES DE PAIEMENT`, margin, cursorY);
+        cursorY += 3;
+
+        const paymentRows = [
+          { key: 'ESPECES', label: 'Espèces (Cash en Caisse)' },
+          { key: 'WAVE', label: 'Wave Sénégal (Mobile Money)' },
+          { key: 'ORANGE_MONEY', label: 'Orange Money & MoMo' },
+          { key: 'CARTE_BANCAIRE', label: 'Cartes Bancaires (TPE)' },
+          { key: 'CREDIT_CLIENT', label: 'Ventes à Crédit (Compte Client)' },
+        ].map((m) => {
+          const amt = paymentMethodTotals[m.key] || 0;
+          const pct = totalRevenue > 0 ? (amt / totalRevenue) * 100 : 0;
+          return [m.label, sanitizePdfText(formatMoney(amt)), `${pct.toFixed(1)}%`];
+        });
+
+        autoTable(doc, {
+          startY: cursorY,
+          head: [['Canal de Paiement', 'Montant Encaissé', 'Part (%)']],
+          body: paymentRows,
+          theme: 'grid',
+          headStyles: {
+            fillColor: [10, 10, 14],
+            textColor: [255, 255, 255],
+            fontSize: 8.5,
+          },
+          bodyStyles: {
+            fontSize: 8.5,
+            textColor: [15, 23, 42],
+          },
+          columnStyles: {
+            1: { halign: 'right', fontStyle: 'bold' },
+            2: { halign: 'right' },
+          },
+          margin: { left: margin, right: margin },
+        });
+
+        cursorY =
+          ((doc as unknown as { lastAutoTable?: { finalY: number } }).lastAutoTable?.finalY ||
+            cursorY) + 8;
+
+        // Multi-Boutique Benchmark
+        if (cursorY > pageHeight - 55) {
+          doc.addPage();
+          cursorY = 16;
+        }
+
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(10);
+        doc.setTextColor(15, 23, 42);
+        doc.text(`${sectionIndex++}. BENCHMARK MULTI-BOUTIQUES`, margin, cursorY);
         cursorY += 3;
 
         autoTable(doc, {
           startY: cursorY,
-          head: [['SKU', 'Produit', 'Qté Vendue', 'CA Généré', 'Marge Brute', 'Part Cumulée']],
-          body: paretoProducts.slice(0, 15).map((p) => [
-            p.sku,
-            sanitizePdfText(p.name),
-            `${p.quantitySold}`,
-            sanitizePdfText(formatMoney(p.revenue)),
-            sanitizePdfText(formatMoney(p.grossMargin)),
-            `${p.cumulativeShare.toFixed(1)}%`,
+          head: [['Boutique / Dépôt', 'Ville', 'CA Total', 'Marge Brute', 'Taux Marge', 'Panier Moyen']],
+          body: boutiquePerformance.map((bp) => [
+            sanitizePdfText(bp.name),
+            sanitizePdfText(bp.city),
+            sanitizePdfText(formatMoney(bp.ca)),
+            sanitizePdfText(formatMoney(bp.margin)),
+            `${bp.marginRate.toFixed(1)}%`,
+            sanitizePdfText(formatMoney(bp.averageBasket)),
           ]),
           theme: 'striped',
           headStyles: {
-            fillColor: [15, 23, 42],
+            fillColor: [10, 10, 14],
             textColor: [255, 255, 255],
             fontSize: 8,
           },
@@ -635,8 +763,8 @@ export const AnalyticsScreen: React.FC = () => {
             textColor: [15, 23, 42],
           },
           columnStyles: {
-            2: { halign: 'center' },
-            3: { halign: 'right', fontStyle: 'bold' },
+            2: { halign: 'right', fontStyle: 'bold' },
+            3: { halign: 'right' },
             4: { halign: 'right' },
             5: { halign: 'right' },
           },
@@ -646,61 +774,186 @@ export const AnalyticsScreen: React.FC = () => {
         cursorY =
           ((doc as unknown as { lastAutoTable?: { finalY: number } }).lastAutoTable?.finalY ||
             cursorY) + 8;
+
+        // Pareto Top Products
+        if (paretoProducts.length > 0) {
+          if (cursorY > pageHeight - 55) {
+            doc.addPage();
+            cursorY = 16;
+          }
+
+          doc.setFont('helvetica', 'bold');
+          doc.setFontSize(10);
+          doc.setTextColor(15, 23, 42);
+          doc.text(`${sectionIndex++}. MATRICE PARETO - TOP PRODUITS`, margin, cursorY);
+          cursorY += 3;
+
+          autoTable(doc, {
+            startY: cursorY,
+            head: [['SKU', 'Produit', 'Qté Vendue', 'CA Généré', 'Marge Brute', 'Part Cumulée']],
+            body: paretoProducts.slice(0, 15).map((p) => [
+              p.sku,
+              sanitizePdfText(p.name),
+              `${p.quantitySold}`,
+              sanitizePdfText(formatMoney(p.revenue)),
+              sanitizePdfText(formatMoney(p.grossMargin)),
+              `${p.cumulativeShare.toFixed(1)}%`,
+            ]),
+            theme: 'striped',
+            headStyles: {
+              fillColor: [10, 10, 14],
+              textColor: [255, 255, 255],
+              fontSize: 8,
+            },
+            bodyStyles: {
+              fontSize: 8,
+              textColor: [15, 23, 42],
+            },
+            columnStyles: {
+              2: { halign: 'center' },
+              3: { halign: 'right', fontStyle: 'bold' },
+              4: { halign: 'right' },
+              5: { halign: 'right' },
+            },
+            margin: { left: margin, right: margin },
+          });
+
+          cursorY =
+            ((doc as unknown as { lastAutoTable?: { finalY: number } }).lastAutoTable?.finalY ||
+              cursorY) + 8;
+        }
+
+        // Detailed Sales Transactions
+        if (cursorY > pageHeight - 55) {
+          doc.addPage();
+          cursorY = 16;
+        }
+
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(10);
+        doc.setTextColor(15, 23, 42);
+        doc.text(
+          `${sectionIndex++}. JOURNAL DES VENTES (${relevantSales.length} TRANSACTION${
+            relevantSales.length > 1 ? 'S' : ''
+          })`,
+          margin,
+          cursorY
+        );
+        cursorY += 3;
+
+        autoTable(doc, {
+          startY: cursorY,
+          head: [['N° Ticket', 'Date & Heure', 'Vendeur', 'Client', 'Paiement', 'Total TTC']],
+          body:
+            relevantSales.length > 0
+              ? relevantSales.map((s) => [
+                  s.ticketNumber,
+                  new Date(s.date).toLocaleString('fr-FR', {
+                    day: '2-digit',
+                    month: '2-digit',
+                    year: '2-digit',
+                    hour: '2-digit',
+                    minute: '2-digit',
+                  }),
+                  sanitizePdfText(s.sellerName),
+                  sanitizePdfText(s.customerName || 'Client Comptoir'),
+                  s.payments.map((p) => p.method.replace('_', ' ')).join(' + '),
+                  sanitizePdfText(formatMoney(s.total)),
+                ])
+              : [['-', '-', '-', 'Aucune vente sur la période sélectionnée', '-', '-']],
+          theme: 'grid',
+          headStyles: {
+            fillColor: [10, 10, 14],
+            textColor: [255, 255, 255],
+            fontSize: 8,
+          },
+          bodyStyles: {
+            fontSize: 7.5,
+            textColor: [15, 23, 42],
+          },
+          columnStyles: {
+            5: { halign: 'right', fontStyle: 'bold' },
+          },
+          margin: { left: margin, right: margin, bottom: 18 },
+        });
+
+        cursorY =
+          ((doc as unknown as { lastAutoTable?: { finalY: number } }).lastAutoTable?.finalY ||
+            cursorY) + 8;
       }
 
-      // Section 6: Detailed Sales Transactions
-      if (cursorY > pageHeight - 55) {
-        doc.addPage();
-        cursorY = 16;
+      if (dataset === 'all' || dataset === 'stock') {
+        if (cursorY > pageHeight - 55) {
+          doc.addPage();
+          cursorY = 16;
+        }
+
+        let totalStockUnits = 0;
+        let totalStockSellVal = 0;
+        const stockBody = products.map((p) => {
+          const qty = getProductStockInBoutique(p.id, selectedBoutiqueId);
+          totalStockUnits += qty;
+          totalStockSellVal += qty * p.sellingPrice;
+          const status = qty <= 0 ? 'Rupture' : qty <= p.minThreshold ? 'Critique' : 'Normal';
+          return [
+            p.sku,
+            sanitizePdfText(p.name),
+            `${qty} ${p.unit}`,
+            status,
+            sanitizePdfText(formatMoney(p.purchasePrice)),
+            sanitizePdfText(formatMoney(p.sellingPrice)),
+            sanitizePdfText(formatMoney(qty * p.purchasePrice)),
+          ];
+        });
+
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(10);
+        doc.setTextColor(15, 23, 42);
+        doc.text(
+          `${sectionIndex++}. ÉTAT & VALORISATION DES STOCKS (${products.length} RÉFÉRENCES)`,
+          margin,
+          cursorY
+        );
+        cursorY += 3;
+
+        autoTable(doc, {
+          startY: cursorY,
+          head: [['SKU', 'Désignation Article', 'Stock', 'Statut', 'PA HT', 'PV TTC', 'Valeur HT']],
+          body:
+            stockBody.length > 0
+              ? [
+                  ...stockBody,
+                  [
+                    'TOTAL',
+                    `${products.length} référence(s)`,
+                    `${totalStockUnits} u.`,
+                    '-',
+                    'Vente pot.:',
+                    sanitizePdfText(formatMoney(totalStockSellVal)),
+                    sanitizePdfText(formatMoney(totalCurrentStockValuation)),
+                  ],
+                ]
+              : [['-', 'Aucun article enregistré en stock', '-', '-', '-', '-', '-']],
+          theme: 'grid',
+          headStyles: {
+            fillColor: [249, 115, 22],
+            textColor: [10, 10, 14],
+            fontStyle: 'bold',
+            fontSize: 8,
+          },
+          bodyStyles: {
+            fontSize: 7.5,
+            textColor: [15, 23, 42],
+          },
+          columnStyles: {
+            2: { halign: 'right' },
+            4: { halign: 'right' },
+            5: { halign: 'right' },
+            6: { halign: 'right', fontStyle: 'bold' },
+          },
+          margin: { left: margin, right: margin, bottom: 18 },
+        });
       }
-
-      doc.setFont('helvetica', 'bold');
-      doc.setFontSize(10);
-      doc.setTextColor(15, 23, 42);
-      doc.text(
-        `6. JOURNAL DES VENTES (${relevantSales.length} TRANSACTION${
-          relevantSales.length > 1 ? 'S' : ''
-        })`,
-        margin,
-        cursorY
-      );
-      cursorY += 3;
-
-      autoTable(doc, {
-        startY: cursorY,
-        head: [['N° Ticket', 'Date & Heure', 'Vendeur', 'Client', 'Paiement', 'Total TTC']],
-        body:
-          relevantSales.length > 0
-            ? relevantSales.map((s) => [
-                s.ticketNumber,
-                new Date(s.date).toLocaleString('fr-FR', {
-                  day: '2-digit',
-                  month: '2-digit',
-                  year: '2-digit',
-                  hour: '2-digit',
-                  minute: '2-digit',
-                }),
-                sanitizePdfText(s.sellerName),
-                sanitizePdfText(s.customerName || 'Client Comptoir'),
-                s.payments.map((p) => p.method.replace('_', ' ')).join(' + '),
-                sanitizePdfText(formatMoney(s.total)),
-              ])
-            : [['-', '-', '-', 'Aucune vente sur la période sélectionnée', '-', '-']],
-        theme: 'grid',
-        headStyles: {
-          fillColor: [15, 23, 42],
-          textColor: [255, 255, 255],
-          fontSize: 8,
-        },
-        bodyStyles: {
-          fontSize: 7.5,
-          textColor: [15, 23, 42],
-        },
-        columnStyles: {
-          5: { halign: 'right', fontStyle: 'bold' },
-        },
-        margin: { left: margin, right: margin, bottom: 18 },
-      });
 
       // Add page footers
       const totalPages = doc.getNumberOfPages();
@@ -719,7 +972,8 @@ export const AnalyticsScreen: React.FC = () => {
       }
 
       const fileDate = now.toISOString().slice(0, 10);
-      doc.save(`rapport-analytics-${period}-${fileDate}.pdf`);
+      const suffix = dataset === 'all' ? 'stock-et-ventes' : dataset;
+      doc.save(`rapport-analytics-${suffix}-${period}-${fileDate}.pdf`);
     } finally {
       setIsExportingPdf(false);
     }
@@ -776,20 +1030,89 @@ export const AnalyticsScreen: React.FC = () => {
             </button>
           </div>
 
-          {/* Export PDF Button */}
-          <button
-            type="button"
-            onClick={handleExportPdf}
-            disabled={isExportingPdf}
-            className="flex items-center gap-1.5 px-3.5 py-1.5 bg-emerald-500 hover:bg-emerald-400 disabled:opacity-60 text-slate-950 font-bold rounded-lg text-xs transition-colors shadow-sm whitespace-nowrap shrink-0"
-          >
-            {isExportingPdf ? (
-              <Loader2 className="w-3.5 h-3.5 animate-spin" />
-            ) : (
-              <FileDown className="w-3.5 h-3.5" />
+          {/* Export CSV / PDF Dropdown Button */}
+          <div ref={exportMenuRef} className="relative">
+            <button
+              type="button"
+              onClick={() => setShowExportMenu((prev) => !prev)}
+              disabled={isExportingPdf}
+              className="flex items-center gap-1.5 px-3.5 py-1.5 bg-emerald-500 hover:bg-emerald-400 disabled:opacity-60 text-slate-950 font-bold rounded-lg text-xs transition-colors shadow-sm whitespace-nowrap shrink-0"
+            >
+              {isExportingPdf ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              ) : (
+                <FileDown className="w-3.5 h-3.5" />
+              )}
+              <span>{isExportingPdf ? 'Export en cours...' : 'Exporter (CSV / PDF)'}</span>
+              <ChevronDown className="w-3.5 h-3.5" />
+            </button>
+
+            {showExportMenu && (
+              <div className="absolute right-0 mt-2 w-72 bg-slate-950 border border-white/15 rounded-xl shadow-2xl z-40 overflow-hidden divide-y divide-white/10">
+                <div className="p-2 space-y-1">
+                  <div className="px-2.5 py-1 text-[10px] font-bold uppercase tracking-wider text-slate-400 flex items-center gap-1.5">
+                    <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-400" />
+                    <span>Export Tableur CSV</span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => handleExportCsv('all')}
+                    className="w-full text-left px-2.5 py-2 rounded-lg text-xs font-semibold text-white hover:bg-slate-900 flex items-center justify-between transition-colors"
+                  >
+                    <span>Stock &amp; Ventes complet</span>
+                    <span className="text-[10px] font-mono text-emerald-400">.csv</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleExportCsv('stock')}
+                    className="w-full text-left px-2.5 py-1.5 rounded-lg text-xs text-slate-300 hover:text-white hover:bg-slate-900 flex items-center justify-between transition-colors"
+                  >
+                    <span>Données de Stock ({products.length} réf.)</span>
+                    <span className="text-[10px] font-mono text-slate-400">.csv</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleExportCsv('sales')}
+                    className="w-full text-left px-2.5 py-1.5 rounded-lg text-xs text-slate-300 hover:text-white hover:bg-slate-900 flex items-center justify-between transition-colors"
+                  >
+                    <span>Données de Ventes ({relevantSales.length} tickets)</span>
+                    <span className="text-[10px] font-mono text-slate-400">.csv</span>
+                  </button>
+                </div>
+
+                <div className="p-2 space-y-1">
+                  <div className="px-2.5 py-1 text-[10px] font-bold uppercase tracking-wider text-slate-400 flex items-center gap-1.5">
+                    <FileText className="w-3.5 h-3.5 text-white" />
+                    <span>Export Document PDF</span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => handleExportPdf('all')}
+                    className="w-full text-left px-2.5 py-2 rounded-lg text-xs font-semibold text-white hover:bg-slate-900 flex items-center justify-between transition-colors"
+                  >
+                    <span>Rapport Complet Stock &amp; Ventes</span>
+                    <span className="text-[10px] font-mono text-emerald-400">.pdf</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleExportPdf('stock')}
+                    className="w-full text-left px-2.5 py-1.5 rounded-lg text-xs text-slate-300 hover:text-white hover:bg-slate-900 flex items-center justify-between transition-colors"
+                  >
+                    <span>État des Stocks uniquement</span>
+                    <span className="text-[10px] font-mono text-slate-400">.pdf</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleExportPdf('sales')}
+                    className="w-full text-left px-2.5 py-1.5 rounded-lg text-xs text-slate-300 hover:text-white hover:bg-slate-900 flex items-center justify-between transition-colors"
+                  >
+                    <span>Rapport des Ventes uniquement</span>
+                    <span className="text-[10px] font-mono text-slate-400">.pdf</span>
+                  </button>
+                </div>
+              </div>
             )}
-            <span>{isExportingPdf ? 'Export en cours...' : 'Exporter PDF'}</span>
-          </button>
+          </div>
         </div>
       </div>
 

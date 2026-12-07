@@ -151,6 +151,14 @@ interface AppContextType {
     reference: string;
     reason?: string;
   }) => boolean;
+  recordStockBordereau: (data: {
+    boutiqueId: string;
+    type: 'ENTREE_STOCK' | 'RECEPTION_FOURNISSEUR' | 'SORTIE_STOCK' | 'CASSE_PERTE';
+    reference: string;
+    reason?: string;
+    date?: string;
+    lines: { productId: string; quantity: number; unitCost?: number }[];
+  }) => { ok: boolean; error?: string; movements?: StockMovement[] };
   recordInventorySession: (data: {
     boutiqueId: string;
     countedMap: Record<string, number>;
@@ -1245,6 +1253,141 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     };
     setStockMovements((prev) => [movement, ...prev]);
     return true;
+  };
+
+  // Multi-line Bordereau (Entrée ou Sortie)
+  const recordStockBordereau: AppContextType['recordStockBordereau'] = (data) => {
+    const validLines = data.lines.filter((l) => l.productId && l.quantity > 0);
+    if (validLines.length === 0) {
+      return { ok: false, error: 'Ajoutez au moins une ligne avec une quantité positive.' };
+    }
+
+    const isEntry = data.type === 'ENTREE_STOCK' || data.type === 'RECEPTION_FOURNISSEUR';
+    const isExit = data.type === 'SORTIE_STOCK' || data.type === 'CASSE_PERTE';
+
+    // Validate stock availability per product across all lines
+    if (isExit && !organization.allowNegativeStock) {
+      const requestedByProd: Record<string, number> = {};
+      for (const line of validLines) {
+        requestedByProd[line.productId] = (requestedByProd[line.productId] || 0) + line.quantity;
+      }
+      for (const [prodId, reqQty] of Object.entries(requestedByProd)) {
+        const prod = products.find((p) => p.id === prodId);
+        const avail = getProductStockInBoutique(prodId, data.boutiqueId);
+        if (reqQty > avail) {
+          return {
+            ok: false,
+            error: `Stock insuffisant pour "${prod?.name || prodId}" (${avail} ${prod?.unit || ''} disponible(s), ${reqQty} demandé(s)).`,
+          };
+        }
+      }
+    }
+
+    if (!subscription.consumeOperation('STOCK_ADJUSTMENT')) {
+      return {
+        ok: false,
+        error: 'Quota d’opérations gratuites atteint. Activez votre abonnement pour continuer.',
+      };
+    }
+
+    const nowIso = data.date ? new Date(data.date).toISOString() : new Date().toISOString();
+    const boutiqueName = boutiques.find((b) => b.id === data.boutiqueId)?.name;
+
+    // Build sequential stock before/after per line and compute aggregated updates
+    const runningStock: Record<string, number> = {};
+    const qtyDeltaByProd: Record<string, number> = {};
+    const entryValuationByProd: Record<string, { qty: number; val: number }> = {};
+    const newMovements: StockMovement[] = [];
+
+    validLines.forEach((line, idx) => {
+      const prod = products.find((p) => p.id === line.productId);
+      if (!prod) return;
+
+      const before =
+        runningStock[line.productId] !== undefined
+          ? runningStock[line.productId]
+          : getProductStockInBoutique(line.productId, data.boutiqueId);
+
+      const next = isEntry
+        ? before + line.quantity
+        : organization.allowNegativeStock
+        ? before - line.quantity
+        : Math.max(0, before - line.quantity);
+
+      runningStock[line.productId] = next;
+      const delta = next - before;
+      qtyDeltaByProd[line.productId] = (qtyDeltaByProd[line.productId] || 0) + delta;
+
+      const effectiveCost =
+        isEntry && line.unitCost !== undefined && line.unitCost >= 0
+          ? line.unitCost
+          : prod.purchasePrice;
+
+      if (isEntry && effectiveCost > 0) {
+        const prevEntry = entryValuationByProd[line.productId] || { qty: 0, val: 0 };
+        entryValuationByProd[line.productId] = {
+          qty: prevEntry.qty + line.quantity,
+          val: prevEntry.val + line.quantity * effectiveCost,
+        };
+      }
+
+      newMovements.push({
+        id: `mov-brd-${Date.now()}-${idx}`,
+        productId: prod.id,
+        productName: prod.name,
+        sku: prod.sku,
+        boutiqueId: data.boutiqueId,
+        boutiqueName,
+        direction: isEntry ? 'ENTREE' : 'SORTIE',
+        type: data.type,
+        quantity: delta,
+        previousStock: before,
+        newStock: next,
+        unitCost: effectiveCost,
+        date: nowIso,
+        reference: data.reference.trim() || (isEntry ? 'BE-MANUEL' : 'BS-MANUEL'),
+        reason: data.reason?.trim() || undefined,
+        userName: currentUser.name,
+      });
+    });
+
+    setProducts((prev) =>
+      prev.map((p) => {
+        if (qtyDeltaByProd[p.id] === undefined && runningStock[p.id] === undefined) return p;
+
+        let newPurchasePrice = p.purchasePrice;
+        const entryAgg = entryValuationByProd[p.id];
+        if (isEntry && entryAgg && entryAgg.qty > 0) {
+          const currentTotalStock = p.stocks.reduce((sum, s) => sum + s.quantity, 0);
+          const currentValuation = currentTotalStock * p.purchasePrice;
+          const totalNewStock = currentTotalStock + entryAgg.qty;
+          newPurchasePrice =
+            totalNewStock > 0
+              ? Math.round((currentValuation + entryAgg.val) / totalNewStock)
+              : p.purchasePrice;
+        }
+
+        const finalBoutiqueQty = runningStock[p.id];
+        const hasBoutique = p.stocks.some((s) => s.boutiqueId === data.boutiqueId);
+        const newStocks = hasBoutique
+          ? p.stocks.map((s) =>
+              s.boutiqueId === data.boutiqueId ? { ...s, quantity: finalBoutiqueQty } : s
+            )
+          : [...p.stocks, { boutiqueId: data.boutiqueId, quantity: finalBoutiqueQty }];
+
+        return {
+          ...p,
+          purchasePrice: newPurchasePrice,
+          stocks: newStocks,
+        };
+      })
+    );
+
+    if (newMovements.length > 0) {
+      setStockMovements((prev) => [...newMovements, ...prev]);
+    }
+
+    return { ok: true, movements: newMovements };
   };
 
   // Physical inventory session with full modification history
@@ -2403,6 +2546,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         deleteProduct,
         getProductStockInBoutique,
         recordStockAdjustment,
+        recordStockBordereau,
         recordInventorySession,
         transferStock,
         transferNotes,

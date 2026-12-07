@@ -16,7 +16,7 @@ export const PurchaseReceptionModal: React.FC<PurchaseReceptionModalProps> = ({
   order,
   onClose,
 }) => {
-  const { boutiques, formatMoney, receivePurchaseOrder } = useApp();
+  const { boutiques, formatMoney, receivePurchaseOrder, organization, currentUser } = useApp();
 
   const [lines, setLines] = useState<ReceptionLine[]>(() =>
     order.items.map((item) => ({
@@ -82,27 +82,18 @@ export const PurchaseReceptionModal: React.FC<PurchaseReceptionModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 bg-slate-950/80 backdrop-blur-sm z-50 flex items-center justify-center p-4 overflow-y-auto">
-      <div className="bg-slate-900 border border-slate-800 rounded-xl max-w-3xl w-full shadow-2xl overflow-hidden my-6 flex flex-col max-h-[90vh]">
-        {/* Header */}
-        <div className="p-4 border-b border-slate-800 flex items-center justify-between">
-          <div className="flex items-center gap-2.5">
-            <div className="p-2 bg-emerald-500/10 rounded-lg text-emerald-400">
-              <PackageCheck className="w-5 h-5" />
-            </div>
-            <div>
-              <h2 className="text-sm font-bold text-white">
-                Réception en Stock · {order.orderNumber}
-              </h2>
-              <p className="text-xs text-slate-400">
-                {order.supplierName} → {destBoutique?.name || 'Dépôt'} ({destBoutique?.city})
-              </p>
-            </div>
+    <div className="fixed inset-0 bg-slate-950/85 backdrop-blur-sm z-50 flex items-center justify-center p-4 overflow-y-auto">
+      <div className="bg-slate-900 border border-white/15 rounded-xl max-w-4xl w-full shadow-2xl overflow-hidden my-6 flex flex-col max-h-[90vh]">
+        {/* Top Bar */}
+        <div className="px-5 py-3 border-b border-white/10 bg-slate-950 flex items-center justify-between">
+          <div className="text-xs font-bold text-slate-300 uppercase tracking-wider">
+            Validation d&apos;Entrée Marchandises sur Bordereau d&apos;Achat
           </div>
           <button
             type="button"
             onClick={onClose}
             className="p-1.5 text-slate-400 hover:text-white rounded-lg hover:bg-slate-800 transition-colors"
+            aria-label="Fermer"
           >
             <X className="w-5 h-5" />
           </button>
@@ -110,32 +101,78 @@ export const PurchaseReceptionModal: React.FC<PurchaseReceptionModalProps> = ({
 
         {/* Body */}
         <div className="p-5 overflow-y-auto flex-1 space-y-4 text-xs">
-          <p className="text-slate-300">
-            Ajustez les quantités réellement livrées ou supprimez un produit non reçu avant de valider l'entrée en stock.
-          </p>
+          {/* Official Bordereau Header */}
+          <div className="p-4 bg-slate-950 border border-white/15 rounded-xl flex flex-wrap items-start justify-between gap-4">
+            <div className="space-y-0.5">
+              <div className="text-sm font-extrabold uppercase tracking-tight text-white">
+                {organization.tradeName}
+              </div>
+              <div className="text-[11px] text-slate-400">
+                {organization.name} · {organization.city}
+              </div>
+              <div className="text-[11px] text-slate-500">
+                Réceptionnaire :{' '}
+                <span className="text-slate-200 font-medium">{currentUser.name}</span>
+              </div>
+            </div>
+
+            <div className="text-right space-y-1">
+              <div className="inline-block px-3 py-1 rounded text-[11px] font-extrabold uppercase tracking-wider bg-emerald-500 text-slate-950">
+                Bordereau de Réception Achat
+              </div>
+              <div className="font-mono text-sm font-bold text-white">
+                Réf. {order.orderNumber}
+              </div>
+              <div className="text-[11px] font-mono text-slate-400">
+                Date : {new Date().toLocaleDateString('fr-FR')}
+              </div>
+            </div>
+          </div>
+
+          {/* Cartouche */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 border border-white/15 rounded-xl bg-slate-950/60 divide-y sm:divide-y-0 sm:divide-x divide-white/10">
+            <div className="p-3.5">
+              <div className="text-[10px] font-bold uppercase text-slate-400">
+                Fournisseur Expéditeur
+              </div>
+              <div className="font-bold text-white mt-0.5">{order.supplierName}</div>
+            </div>
+            <div className="p-3.5">
+              <div className="text-[10px] font-bold uppercase text-slate-400">
+                Dépôt / Boutique d&apos;Entrée en Stock
+              </div>
+              <div className="font-bold text-emerald-400 mt-0.5">
+                {destBoutique?.name || 'Dépôt'} ({destBoutique?.city})
+              </div>
+            </div>
+          </div>
 
           {lines.length === 0 ? (
-            <div className="p-8 border border-dashed border-slate-700 rounded-lg text-center text-slate-400">
-              Tous les produits ont été retirés de la réception. Annulez cette fenêtre si vous souhaitez supprimer ou annuler le bon de commande.
+            <div className="p-8 border border-dashed border-white/15 rounded-lg text-center text-slate-400">
+              Tous les produits ont été retirés de la réception. Fermez cette fenêtre si vous souhaitez annuler le bordereau.
             </div>
           ) : (
-            <div className="border border-slate-800 rounded-lg overflow-x-auto">
+            <div className="border border-white/15 rounded-xl overflow-x-auto bg-slate-950/40">
               <table className="w-full text-left border-collapse text-xs">
                 <thead>
-                  <tr className="border-b border-slate-800 bg-slate-950/60 text-[11px] text-slate-400 font-semibold">
-                    <th className="py-2.5 px-3">Article & SKU</th>
-                    <th className="py-2.5 px-2 text-center">Commandé</th>
-                    <th className="py-2.5 px-2 text-center">Quantité Reçue</th>
-                    <th className="py-2.5 px-2 text-right">Prix Unit. HT</th>
+                  <tr className="border-b border-white/10 bg-slate-900/70 text-[10px] uppercase text-slate-400 font-semibold">
+                    <th className="py-2.5 px-3 w-10 text-center">N°</th>
+                    <th className="py-2.5 px-3">Article &amp; SKU</th>
+                    <th className="py-2.5 px-2 text-center">Qté Commandée</th>
+                    <th className="py-2.5 px-2 text-center">Qté Reçue</th>
+                    <th className="py-2.5 px-2 text-right">P.U. HT</th>
                     <th className="py-2.5 px-3 text-right">Total HT</th>
                     <th className="py-2.5 px-2 text-center w-10" />
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-slate-800/60">
+                <tbody className="divide-y divide-white/5">
                   {lines.map((line, idx) => {
                     const diff = line.quantity - line.orderedQuantity;
                     return (
                       <tr key={line.productId + idx} className="hover:bg-slate-800/30">
+                        <td className="py-2.5 px-3 text-center font-mono text-slate-400">
+                          {idx + 1}
+                        </td>
                         <td className="py-2.5 px-3">
                           <div className="font-semibold text-white">{line.productName}</div>
                           <div className="text-[10px] font-mono text-slate-400">{line.sku}</div>
@@ -152,12 +189,12 @@ export const PurchaseReceptionModal: React.FC<PurchaseReceptionModalProps> = ({
                               onChange={(e) =>
                                 handleReceivedQtyChange(idx, Number(e.target.value) || 0)
                               }
-                              className="w-20 px-2 py-1 bg-slate-800 border border-slate-700 rounded text-center font-mono font-bold text-white"
+                              className="w-20 px-2 py-1 bg-slate-900 border border-white/15 rounded text-center font-mono font-bold text-white"
                             />
                             {diff !== 0 && (
                               <span
                                 className={`text-[10px] font-mono font-semibold ${
-                                  diff < 0 ? 'text-amber-400' : 'text-cyan-400'
+                                  diff < 0 ? 'text-amber-400' : 'text-emerald-400'
                                 }`}
                               >
                                 {diff > 0 ? `+${diff}` : diff} {line.unit}
@@ -173,7 +210,7 @@ export const PurchaseReceptionModal: React.FC<PurchaseReceptionModalProps> = ({
                             onChange={(e) =>
                               handleUnitCostChange(idx, Number(e.target.value) || 0)
                             }
-                            className="w-28 px-2 py-1 bg-slate-800 border border-slate-700 rounded text-right font-mono text-white"
+                            className="w-28 px-2 py-1 bg-slate-900 border border-white/15 rounded text-right font-mono text-white"
                           />
                         </td>
                         <td className="py-2.5 px-3 text-right font-mono font-bold text-white tabular-nums">
@@ -184,7 +221,7 @@ export const PurchaseReceptionModal: React.FC<PurchaseReceptionModalProps> = ({
                             type="button"
                             onClick={() => handleRemoveLine(idx)}
                             className="p-1 text-slate-400 hover:text-rose-400 transition-colors"
-                            title="Retirer ce produit de la réception"
+                            title="Retirer cette ligne"
                           >
                             <Trash2 className="w-3.5 h-3.5" />
                           </button>
@@ -198,40 +235,56 @@ export const PurchaseReceptionModal: React.FC<PurchaseReceptionModalProps> = ({
           )}
 
           {hasDiscrepancy && activeLines.length > 0 && (
-            <div className="p-3 bg-amber-950/20 border border-amber-800/40 rounded-lg flex items-center gap-2 text-amber-300">
+            <div className="p-3 bg-amber-950/20 border border-amber-500/30 rounded-lg flex items-center gap-2 text-amber-300">
               <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0" />
               <span>
-                Écart constaté par rapport au bon initial : seules les quantités reçues ci-dessus
-                seront ajoutées au stock et facturées sur ce bon.
+                Écart constaté par rapport au bordereau initial : seules les quantités reçues ci-dessus seront portées en stock et facturées.
               </span>
             </div>
           )}
 
-          {/* Summary */}
-          <div className="p-3.5 bg-slate-950/60 border border-slate-800 rounded-lg space-y-1.5">
-            <div className="flex justify-between text-slate-400">
-              <span>Montant initial commandé (TTC)</span>
-              <span className="font-mono tabular-nums">{formatMoney(order.totalTTC)}</span>
+          {/* Summary & Visas */}
+          <div className="grid grid-cols-1 md:grid-cols-12 gap-4">
+            <div className="md:col-span-6 p-3.5 bg-slate-950 border border-white/10 rounded-xl grid grid-cols-2 gap-3 text-[11px]">
+              <div>
+                <div className="text-[10px] font-bold uppercase text-slate-500">
+                  Visa Réceptionnaire
+                </div>
+                <div className="text-white font-semibold mt-1">{currentUser.name}</div>
+              </div>
+              <div>
+                <div className="text-[10px] font-bold uppercase text-slate-500">
+                  Visa Magasinier
+                </div>
+                <div className="text-slate-400 mt-1">{destBoutique?.code || 'DEPOT'}</div>
+              </div>
             </div>
-            <div className="flex justify-between text-slate-400">
-              <span>Sous-total HT réceptionné</span>
-              <span className="font-mono tabular-nums">{formatMoney(subtotalHT)}</span>
-            </div>
-            <div className="flex justify-between text-slate-400">
-              <span>TVA déductible</span>
-              <span className="font-mono tabular-nums">{formatMoney(vatAmount)}</span>
-            </div>
-            <div className="flex justify-between items-baseline pt-2 border-t border-slate-800">
-              <span className="font-bold text-white">Total Réceptionné TTC</span>
-              <span className="text-base font-extrabold font-mono text-emerald-400 tabular-nums">
-                {formatMoney(totalTTC)}
-              </span>
+
+            <div className="md:col-span-6 p-3.5 bg-slate-950 border border-white/15 rounded-xl space-y-1.5">
+              <div className="flex justify-between text-slate-400">
+                <span>Montant initial commandé (TTC)</span>
+                <span className="font-mono tabular-nums">{formatMoney(order.totalTTC)}</span>
+              </div>
+              <div className="flex justify-between text-slate-400">
+                <span>Sous-total HT réceptionné</span>
+                <span className="font-mono tabular-nums">{formatMoney(subtotalHT)}</span>
+              </div>
+              <div className="flex justify-between text-slate-400">
+                <span>TVA déductible</span>
+                <span className="font-mono tabular-nums">{formatMoney(vatAmount)}</span>
+              </div>
+              <div className="flex justify-between items-baseline pt-2 border-t border-white/10">
+                <span className="font-bold text-white">Total Réceptionné TTC</span>
+                <span className="text-base font-extrabold font-mono text-emerald-400 tabular-nums">
+                  {formatMoney(totalTTC)}
+                </span>
+              </div>
             </div>
           </div>
         </div>
 
         {/* Footer */}
-        <div className="p-4 border-t border-slate-800 bg-slate-900 flex items-center justify-end gap-2.5">
+        <div className="p-4 border-t border-white/10 bg-slate-950 flex items-center justify-end gap-2.5">
           <button
             type="button"
             onClick={onClose}
@@ -246,7 +299,7 @@ export const PurchaseReceptionModal: React.FC<PurchaseReceptionModalProps> = ({
             className="flex items-center gap-1.5 px-4 py-2 text-xs font-bold text-slate-950 bg-emerald-500 hover:bg-emerald-400 disabled:opacity-50 rounded-lg transition-colors shadow-sm whitespace-nowrap"
           >
             <PackageCheck className="w-4 h-4" />
-            <span>Valider la Réception en Stock</span>
+            <span>Valider le Bordereau de Réception</span>
           </button>
         </div>
       </div>
