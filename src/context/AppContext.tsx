@@ -10,6 +10,8 @@ import {
   HeldInvoiceItem,
   HoldInvoiceSettings,
   InventoryItemChange,
+  InventoryModificationEntry,
+  InventoryModificationItem,
   InventorySession,
   Organization,
   Product,
@@ -164,6 +166,12 @@ interface AppContextType {
     boutiqueId: string;
     countedMap: Record<string, number>;
     notes?: string;
+  }) => InventorySession | null;
+  updateInventorySession: (data: {
+    sessionId: string;
+    countedMap: Record<string, number>;
+    notes?: string;
+    modificationReason?: string;
   }) => InventorySession | null;
   transferStock: (
     sourceId: string,
@@ -1511,12 +1519,17 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
     const changes: InventoryItemChange[] = [];
     const newMovements: StockMovement[] = [];
+    const countedSnapshot: Record<string, number> = {};
+    const theoreticalSnapshot: Record<string, number> = {};
 
     products.forEach((p, idx) => {
       const theo = getProductStockInBoutique(p.id, data.boutiqueId);
       const counted = Math.max(0, data.countedMap[p.id] ?? theo);
       const delta = counted - theo;
       const financialImpact = delta * p.purchasePrice;
+
+      countedSnapshot[p.id] = counted;
+      theoreticalSnapshot[p.id] = theo;
 
       totalTheoreticalUnits += theo;
       totalCountedUnits += counted;
@@ -1595,10 +1608,206 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       netUnitVariance,
       netFinancialImpact,
       changes,
+      countedSnapshot,
+      theoreticalSnapshot,
     };
 
     setInventoryHistory((prev) => [session, ...prev]);
     return session;
+  };
+
+  // Modify/rectify an already regularized inventory session and adjust stock by the incremental difference
+  const updateInventorySession = (data: {
+    sessionId: string;
+    countedMap: Record<string, number>;
+    notes?: string;
+    modificationReason?: string;
+  }): InventorySession | null => {
+    const existing = inventoryHistory.find((s) => s.id === data.sessionId);
+    if (!existing) return null;
+
+    const nowIso = new Date().toISOString();
+    const boutiqueId = existing.boutiqueId;
+    const boutiqueName =
+      boutiques.find((b) => b.id === boutiqueId)?.name || existing.boutiqueName;
+
+    let totalTheoreticalUnits = 0;
+    let totalCountedUnits = 0;
+    let netUnitVariance = 0;
+    let netFinancialImpact = 0;
+
+    const updatedChanges: InventoryItemChange[] = [];
+    const newMovements: StockMovement[] = [];
+    const modChanges: InventoryModificationItem[] = [];
+    const stockUpdates = new Map<string, number>();
+    const countedSnapshot: Record<string, number> = {};
+    const theoreticalSnapshot: Record<string, number> = {};
+    const seenProductIds = new Set<string>();
+
+    products.forEach((p, idx) => {
+      seenProductIds.add(p.id);
+      const oldChange = existing.changes.find((c) => c.productId === p.id);
+      const currentStock = getProductStockInBoutique(p.id, boutiqueId);
+
+      const baselineTheo =
+        existing.theoreticalSnapshot?.[p.id] !== undefined
+          ? existing.theoreticalSnapshot[p.id]
+          : oldChange
+          ? oldChange.previousQuantity
+          : currentStock;
+
+      const oldCounted =
+        existing.countedSnapshot?.[p.id] !== undefined
+          ? existing.countedSnapshot[p.id]
+          : oldChange
+          ? oldChange.countedQuantity
+          : currentStock;
+
+      const newCounted = Math.max(0, data.countedMap[p.id] ?? oldCounted);
+      const rectificationDelta = newCounted - oldCounted;
+      const totalDelta = newCounted - baselineTheo;
+      const totalFinancialImpact = totalDelta * p.purchasePrice;
+
+      countedSnapshot[p.id] = newCounted;
+      theoreticalSnapshot[p.id] = baselineTheo;
+
+      totalTheoreticalUnits += baselineTheo;
+      totalCountedUnits += newCounted;
+      netUnitVariance += totalDelta;
+      netFinancialImpact += totalFinancialImpact;
+
+      if (totalDelta !== 0) {
+        const baseReason = `Régularisation inventaire physique (${totalDelta > 0 ? `+${totalDelta}` : totalDelta} ${p.unit})`;
+        const wasRectified =
+          rectificationDelta !== 0 || Boolean(oldChange?.reason.includes('Rectifié'));
+        updatedChanges.push({
+          productId: p.id,
+          productName: p.name,
+          productReference: p.reference,
+          sku: p.sku,
+          unit: p.unit,
+          previousQuantity: baselineTheo,
+          countedQuantity: newCounted,
+          delta: totalDelta,
+          unitCost: p.purchasePrice,
+          financialImpact: totalFinancialImpact,
+          reason: wasRectified ? `${baseReason} · Rectifié` : baseReason,
+        });
+      }
+
+      if (rectificationDelta !== 0) {
+        const nextStock = Math.max(0, currentStock + rectificationDelta);
+        const appliedDelta = nextStock - currentStock;
+        stockUpdates.set(p.id, nextStock);
+
+        modChanges.push({
+          productId: p.id,
+          productName: p.name,
+          productReference: p.reference,
+          unit: p.unit,
+          previousCounted: oldCounted,
+          newCounted,
+          deltaAdjustment: appliedDelta,
+          financialImpact: appliedDelta * p.purchasePrice,
+        });
+
+        if (appliedDelta !== 0) {
+          const reasonDetail = data.modificationReason?.trim()
+            ? ` · ${data.modificationReason.trim()}`
+            : '';
+          newMovements.push({
+            id: `mov-inv-mod-${Date.now()}-${idx}`,
+            productId: p.id,
+            productName: p.name,
+            productReference: p.reference,
+            sku: p.sku,
+            boutiqueId,
+            boutiqueName,
+            direction: appliedDelta >= 0 ? 'ENTREE' : 'SORTIE',
+            type: 'AJUSTEMENT_INVENTAIRE',
+            quantity: appliedDelta,
+            previousStock: currentStock,
+            newStock: nextStock,
+            unitCost: p.purchasePrice,
+            date: nowIso,
+            reference: `${existing.reference}-MOD`,
+            reason: `Modification après régularisation (${existing.reference}) : ${oldCounted} → ${newCounted} ${p.unit}${reasonDetail}`,
+            userName: currentUser.name,
+          });
+        }
+      }
+    });
+
+    // Preserve historical change lines for any product no longer in active catalog
+    existing.changes.forEach((oldC) => {
+      if (seenProductIds.has(oldC.productId)) return;
+      updatedChanges.push(oldC);
+      totalTheoreticalUnits += oldC.previousQuantity;
+      totalCountedUnits += oldC.countedQuantity;
+      netUnitVariance += oldC.delta;
+      netFinancialImpact += oldC.financialImpact;
+    });
+
+    if (stockUpdates.size > 0) {
+      setProducts((prev) =>
+        prev.map((p) => {
+          if (!stockUpdates.has(p.id)) return p;
+          const nextQty = stockUpdates.get(p.id)!;
+          const hasBoutique = p.stocks.some((s) => s.boutiqueId === boutiqueId);
+          const newStocks = hasBoutique
+            ? p.stocks.map((s) =>
+                s.boutiqueId === boutiqueId ? { ...s, quantity: nextQty } : s
+              )
+            : [...p.stocks, { boutiqueId, quantity: nextQty }];
+          return { ...p, stocks: newStocks };
+        })
+      );
+    }
+
+    if (newMovements.length > 0) {
+      setStockMovements((prev) => [...newMovements, ...prev]);
+    }
+
+    const normalizedNotes = data.notes !== undefined ? data.notes.trim() || undefined : existing.notes;
+    const notesChanged = normalizedNotes !== existing.notes;
+    const hasReason = Boolean(data.modificationReason?.trim());
+
+    let nextModificationHistory = existing.modificationHistory || [];
+    if (modChanges.length > 0 || notesChanged || hasReason) {
+      const modEntry: InventoryModificationEntry = {
+        id: `inv-mod-${Date.now()}`,
+        modifiedAt: nowIso,
+        modifiedBy: currentUser.name,
+        reason: data.modificationReason?.trim() || (notesChanged ? 'Mise à jour des observations' : undefined),
+        itemsModifiedCount: modChanges.length,
+        netAdjustmentUnits: modChanges.reduce((sum, c) => sum + c.deltaAdjustment, 0),
+        netAdjustmentValue: modChanges.reduce((sum, c) => sum + c.financialImpact, 0),
+        changes: modChanges,
+      };
+      nextModificationHistory = [modEntry, ...nextModificationHistory];
+    }
+
+    const updatedSession: InventorySession = {
+      ...existing,
+      notes: normalizedNotes,
+      totalProductsChecked: Math.max(products.length, existing.totalProductsChecked),
+      modifiedCount: updatedChanges.length,
+      totalTheoreticalUnits,
+      totalCountedUnits,
+      netUnitVariance,
+      netFinancialImpact,
+      changes: updatedChanges,
+      countedSnapshot,
+      theoreticalSnapshot,
+      lastModifiedAt: nowIso,
+      lastModifiedBy: currentUser.name,
+      modificationHistory: nextModificationHistory,
+    };
+
+    setInventoryHistory((prev) =>
+      prev.map((s) => (s.id === existing.id ? updatedSession : s))
+    );
+    return updatedSession;
   };
 
   // Inter-boutique stock transfer
@@ -2666,6 +2875,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         recordStockAdjustment,
         recordStockBordereau,
         recordInventorySession,
+        updateInventorySession,
         transferStock,
         transferNotes,
         stockMovements,

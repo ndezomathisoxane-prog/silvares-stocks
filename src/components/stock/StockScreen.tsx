@@ -1,6 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import { useApp } from '../../context/AppContext';
-import { Product, StockMovement, StockMovementType } from '../../types';
+import { InventorySession, Product, StockMovement, StockMovementType } from '../../types';
 import {
   Plus,
   ArrowRightLeft,
@@ -93,6 +93,8 @@ export const StockScreen: React.FC = () => {
   const [adjustmentDirection, setAdjustmentDirection] = useState<'ENTREE' | 'SORTIE'>('ENTREE');
   const [showTransferModal, setShowTransferModal] = useState(false);
   const [showInventoryModal, setShowInventoryModal] = useState(false);
+  const [editingInventorySession, setEditingInventorySession] =
+    useState<InventorySession | null>(null);
   const [showPrintModal, setShowPrintModal] = useState(false);
   const [showPriceCalculator, setShowPriceCalculator] = useState(false);
   const [calculatorProduct, setCalculatorProduct] = useState<Product | null>(null);
@@ -267,7 +269,10 @@ export const StockScreen: React.FC = () => {
 
           <button
             type="button"
-            onClick={() => setShowInventoryModal(true)}
+            onClick={() => {
+              setEditingInventorySession(null);
+              setShowInventoryModal(true);
+            }}
             className="flex items-center gap-1.5 px-3 py-1.5 bg-slate-900 hover:bg-slate-800 border border-white/10 rounded-lg text-xs font-medium text-slate-200 hover:text-white transition-colors whitespace-nowrap"
           >
             <ClipboardCheck className="w-3.5 h-3.5 text-emerald-400" />
@@ -951,7 +956,10 @@ export const StockScreen: React.FC = () => {
             </div>
             <button
               type="button"
-              onClick={() => setShowInventoryModal(true)}
+              onClick={() => {
+                setEditingInventorySession(null);
+                setShowInventoryModal(true);
+              }}
               className="px-3.5 py-1.5 bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-xs rounded-lg transition-colors flex items-center gap-1.5 whitespace-nowrap"
             >
               <ClipboardCheck className="w-3.5 h-3.5" />
@@ -966,7 +974,10 @@ export const StockScreen: React.FC = () => {
               </p>
               <button
                 type="button"
-                onClick={() => setShowInventoryModal(true)}
+                onClick={() => {
+                  setEditingInventorySession(null);
+                  setShowInventoryModal(true);
+                }}
                 className="inline-flex items-center gap-1.5 px-4 py-2 bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-xs rounded-lg transition-colors"
               >
                 <ClipboardCheck className="w-4 h-4" />
@@ -977,6 +988,7 @@ export const StockScreen: React.FC = () => {
             <div className="space-y-3">
               {scopedInventories.map((session) => {
                 const isExpanded = effectiveExpandedId === session.id;
+                const modCount = session.modificationHistory?.length || 0;
 
                 return (
                   <div
@@ -984,91 +996,118 @@ export const StockScreen: React.FC = () => {
                     className="bg-slate-950/60 border border-white/10 rounded-xl overflow-hidden"
                   >
                     {/* Session Summary Header */}
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setExpandedInventoryId(isExpanded ? null : session.id)
-                      }
-                      className="w-full p-4 flex flex-wrap items-center justify-between gap-4 text-left hover:bg-slate-800/30 transition-colors"
-                    >
-                      <div className="flex items-start gap-3">
-                        <div className="mt-0.5 text-emerald-400">
-                          {isExpanded ? (
-                            <ChevronDown className="w-4 h-4" />
-                          ) : (
-                            <ChevronRight className="w-4 h-4" />
-                          )}
-                        </div>
-                        <div className="space-y-1">
-                          <div className="flex flex-wrap items-center gap-2">
-                            <span className="font-mono text-xs font-bold text-emerald-400">
-                              {session.reference}
-                            </span>
-                            <span className="text-xs font-semibold text-white">
-                              {session.boutiqueName}
-                            </span>
-                            <span className="text-xs text-slate-500">·</span>
-                            <span className="text-xs font-mono text-slate-400">
-                              {new Date(session.date).toLocaleDateString('fr-FR')} à{' '}
-                              {new Date(session.date).toLocaleTimeString('fr-FR', {
-                                hour: '2-digit',
-                                minute: '2-digit',
-                              })}
-                            </span>
+                    <div className="p-4 flex flex-wrap items-center justify-between gap-4 hover:bg-slate-800/30 transition-colors">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setExpandedInventoryId(isExpanded ? null : session.id)
+                        }
+                        className="flex-1 min-w-[260px] flex flex-wrap items-center justify-between gap-4 text-left"
+                      >
+                        <div className="flex items-start gap-3">
+                          <div className="mt-0.5 text-emerald-400">
+                            {isExpanded ? (
+                              <ChevronDown className="w-4 h-4" />
+                            ) : (
+                              <ChevronRight className="w-4 h-4" />
+                            )}
                           </div>
-                          <div className="text-[11px] text-slate-400">
-                            Opérateur : <span className="text-slate-200">{session.performedBy}</span>
-                            {session.notes ? ` · Note : ${session.notes}` : ''}
+                          <div className="space-y-1">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="font-mono text-xs font-bold text-emerald-400">
+                                {session.reference}
+                              </span>
+                              <span className="text-xs font-semibold text-white">
+                                {session.boutiqueName}
+                              </span>
+                              <span className="text-xs text-slate-500">·</span>
+                              <span className="text-xs font-mono text-slate-400">
+                                {new Date(session.date).toLocaleDateString('fr-FR')} à{' '}
+                                {new Date(session.date).toLocaleTimeString('fr-FR', {
+                                  hour: '2-digit',
+                                  minute: '2-digit',
+                                })}
+                              </span>
+                              {modCount > 0 && (
+                                <span className="px-2 py-0.5 rounded bg-amber-500/15 border border-amber-500/35 text-[10px] font-semibold text-amber-300">
+                                  Modifié {modCount}×
+                                </span>
+                              )}
+                            </div>
+                            <div className="text-[11px] text-slate-400">
+                              Opérateur : <span className="text-slate-200">{session.performedBy}</span>
+                              {session.notes ? ` · Note : ${session.notes}` : ''}
+                              {session.lastModifiedAt
+                                ? ` · Rectifié le ${new Date(
+                                    session.lastModifiedAt
+                                  ).toLocaleDateString('fr-FR')} par ${
+                                    session.lastModifiedBy || session.performedBy
+                                  }`
+                                : ''}
+                            </div>
                           </div>
                         </div>
-                      </div>
 
-                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 text-right">
-                        <div>
-                          <div className="text-[10px] text-slate-400 uppercase">Modifiés</div>
-                          <div className="text-xs font-mono font-bold text-white tabular-nums">
-                            {session.modifiedCount} / {session.totalProductsChecked} réf.
+                        <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 text-right">
+                          <div>
+                            <div className="text-[10px] text-slate-400 uppercase">Modifiés</div>
+                            <div className="text-xs font-mono font-bold text-white tabular-nums">
+                              {session.modifiedCount} / {session.totalProductsChecked} réf.
+                            </div>
+                          </div>
+                          <div>
+                            <div className="text-[10px] text-slate-400 uppercase">Théo → Compté</div>
+                            <div className="text-xs font-mono font-semibold text-slate-200 tabular-nums">
+                              {session.totalTheoreticalUnits} → {session.totalCountedUnits}
+                            </div>
+                          </div>
+                          <div>
+                            <div className="text-[10px] text-slate-400 uppercase">Écart Net</div>
+                            <div
+                              className={`text-xs font-mono font-bold tabular-nums ${
+                                session.netUnitVariance > 0
+                                  ? 'text-emerald-400'
+                                  : session.netUnitVariance < 0
+                                  ? 'text-rose-400'
+                                  : 'text-slate-300'
+                              }`}
+                            >
+                              {session.netUnitVariance > 0
+                                ? `+${session.netUnitVariance}`
+                                : session.netUnitVariance}{' '}
+                              u.
+                            </div>
+                          </div>
+                          <div>
+                            <div className="text-[10px] text-slate-400 uppercase">Impact Valeur</div>
+                            <div
+                              className={`text-xs font-mono font-bold tabular-nums ${
+                                session.netFinancialImpact > 0
+                                  ? 'text-emerald-400'
+                                  : session.netFinancialImpact < 0
+                                  ? 'text-rose-400'
+                                  : 'text-slate-300'
+                              }`}
+                            >
+                              {formatMoney(session.netFinancialImpact)}
+                            </div>
                           </div>
                         </div>
-                        <div>
-                          <div className="text-[10px] text-slate-400 uppercase">Théo → Compté</div>
-                          <div className="text-xs font-mono font-semibold text-slate-200 tabular-nums">
-                            {session.totalTheoreticalUnits} → {session.totalCountedUnits}
-                          </div>
-                        </div>
-                        <div>
-                          <div className="text-[10px] text-slate-400 uppercase">Écart Net</div>
-                          <div
-                            className={`text-xs font-mono font-bold tabular-nums ${
-                              session.netUnitVariance > 0
-                                ? 'text-emerald-400'
-                                : session.netUnitVariance < 0
-                                ? 'text-rose-400'
-                                : 'text-slate-300'
-                            }`}
-                          >
-                            {session.netUnitVariance > 0
-                              ? `+${session.netUnitVariance}`
-                              : session.netUnitVariance}{' '}
-                            u.
-                          </div>
-                        </div>
-                        <div>
-                          <div className="text-[10px] text-slate-400 uppercase">Impact Valeur</div>
-                          <div
-                            className={`text-xs font-mono font-bold tabular-nums ${
-                              session.netFinancialImpact > 0
-                                ? 'text-emerald-400'
-                                : session.netFinancialImpact < 0
-                                ? 'text-rose-400'
-                                : 'text-slate-300'
-                            }`}
-                          >
-                            {formatMoney(session.netFinancialImpact)}
-                          </div>
-                        </div>
-                      </div>
-                    </button>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setEditingInventorySession(session);
+                          setShowInventoryModal(true);
+                        }}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/35 text-amber-300 text-xs font-semibold transition-colors shrink-0 whitespace-nowrap"
+                        title="Modifier ou rectifier cet inventaire après régularisation"
+                      >
+                        <Edit2 className="w-3.5 h-3.5" />
+                        <span>Modifier</span>
+                      </button>
+                    </div>
 
                     {/* Session Detailed Changes Table */}
                     {isExpanded && (
@@ -1135,6 +1174,77 @@ export const StockScreen: React.FC = () => {
                                 ))}
                               </tbody>
                             </table>
+                          </div>
+                        )}
+
+                        {session.modificationHistory && session.modificationHistory.length > 0 && (
+                          <div className="p-4 border-t border-white/10 bg-slate-950/60 space-y-2.5">
+                            <div className="text-[11px] font-bold uppercase tracking-wider text-amber-300">
+                              Journal des modifications après régularisation ({session.modificationHistory.length})
+                            </div>
+                            <div className="space-y-2">
+                              {session.modificationHistory.map((mod) => (
+                                <div
+                                  key={mod.id}
+                                  className="p-3 rounded-lg bg-slate-900 border border-amber-500/20 text-xs space-y-1.5"
+                                >
+                                  <div className="flex flex-wrap items-center justify-between gap-2">
+                                    <div className="flex flex-wrap items-center gap-2">
+                                      <span className="font-mono text-[11px] text-amber-300 font-semibold">
+                                        {new Date(mod.modifiedAt).toLocaleDateString('fr-FR')} à{' '}
+                                        {new Date(mod.modifiedAt).toLocaleTimeString('fr-FR', {
+                                          hour: '2-digit',
+                                          minute: '2-digit',
+                                        })}
+                                      </span>
+                                      <span className="text-slate-500">·</span>
+                                      <span className="text-slate-200 font-medium">
+                                        Par {mod.modifiedBy}
+                                      </span>
+                                      {mod.reason && (
+                                        <>
+                                          <span className="text-slate-500">·</span>
+                                          <span className="text-slate-400 italic">{mod.reason}</span>
+                                        </>
+                                      )}
+                                    </div>
+                                    <span className="font-mono text-[11px] text-slate-300">
+                                      {mod.itemsModifiedCount} article(s) ·{' '}
+                                      {mod.netAdjustmentUnits > 0
+                                        ? `+${mod.netAdjustmentUnits}`
+                                        : mod.netAdjustmentUnits}{' '}
+                                      u. ({formatMoney(mod.netAdjustmentValue)})
+                                    </span>
+                                  </div>
+                                  {mod.changes.length > 0 && (
+                                    <div className="flex flex-wrap gap-1.5 pt-1">
+                                      {mod.changes.map((mc) => (
+                                        <span
+                                          key={mc.productId}
+                                          className="px-2 py-0.5 rounded bg-slate-950 border border-white/10 text-[11px] font-mono text-slate-300"
+                                        >
+                                          {mc.productReference ? `[${mc.productReference}] ` : ''}
+                                          {mc.productName} : {mc.previousCounted} → {mc.newCounted}{' '}
+                                          {mc.unit} (
+                                          <span
+                                            className={
+                                              mc.deltaAdjustment > 0
+                                                ? 'text-emerald-400'
+                                                : 'text-rose-400'
+                                            }
+                                          >
+                                            {mc.deltaAdjustment > 0
+                                              ? `+${mc.deltaAdjustment}`
+                                              : mc.deltaAdjustment}
+                                          </span>
+                                          )
+                                        </span>
+                                      ))}
+                                    </div>
+                                  )}
+                                </div>
+                              ))}
+                            </div>
                           </div>
                         )}
                       </div>
@@ -1259,7 +1369,11 @@ export const StockScreen: React.FC = () => {
       {/* Inventory Count Modal */}
       {showInventoryModal && (
         <InventoryCountModal
-          onClose={() => setShowInventoryModal(false)}
+          editingSession={editingInventorySession}
+          onClose={() => {
+            setShowInventoryModal(false);
+            setEditingInventorySession(null);
+          }}
           onViewHistory={() => {
             setExpandedInventoryId(undefined);
             setActiveSubTab('inventories');

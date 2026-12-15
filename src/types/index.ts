@@ -284,6 +284,28 @@ export interface InventoryItemChange {
   reason: string;
 }
 
+export interface InventoryModificationItem {
+  productId: string;
+  productName: string;
+  productReference?: string;
+  unit: string;
+  previousCounted: number;
+  newCounted: number;
+  deltaAdjustment: number;
+  financialImpact: number;
+}
+
+export interface InventoryModificationEntry {
+  id: string;
+  modifiedAt: string;
+  modifiedBy: string;
+  reason?: string;
+  itemsModifiedCount: number;
+  netAdjustmentUnits: number;
+  netAdjustmentValue: number;
+  changes: InventoryModificationItem[];
+}
+
 export interface InventorySession {
   id: string;
   reference: string;
@@ -299,6 +321,11 @@ export interface InventorySession {
   netUnitVariance: number;
   netFinancialImpact: number;
   changes: InventoryItemChange[];
+  countedSnapshot?: Record<string, number>;
+  theoreticalSnapshot?: Record<string, number>;
+  lastModifiedAt?: string;
+  lastModifiedBy?: string;
+  modificationHistory?: InventoryModificationEntry[];
 }
 
 export interface TransferNote {
