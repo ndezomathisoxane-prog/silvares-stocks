@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { useApp } from '../../context/AppContext';
 import { InventorySession } from '../../types';
+import { getProductDisplayRef, matchesProductSearch } from '../../utils/productReference';
 import {
   X,
   ClipboardCheck,
@@ -63,11 +64,7 @@ export const InventoryCountModal: React.FC<InventoryCountModalProps> = ({
     }));
   };
 
-  const filteredProducts = products.filter((p) => {
-    if (!searchFilter) return true;
-    const q = searchFilter.toLowerCase();
-    return p.name.toLowerCase().includes(q) || p.sku.toLowerCase().includes(q);
-  });
+  const filteredProducts = products.filter((p) => matchesProductSearch(p, searchFilter));
 
   // Calculate totals
   let totalTheoreticalUnits = 0;
@@ -261,11 +258,11 @@ export const InventoryCountModal: React.FC<InventoryCountModalProps> = ({
                 />
               </div>
 
-              <div className="relative w-60">
+              <div className="relative w-72">
                 <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
                 <input
                   type="text"
-                  placeholder="Filtrer un article..."
+                  placeholder="Filtrer par référence, nom, SKU..."
                   value={searchFilter}
                   onChange={(e) => setSearchFilter(e.target.value)}
                   className="w-full pl-8 pr-3 py-1.5 bg-slate-900 border border-white/15 rounded-lg text-xs text-white placeholder-slate-500"
@@ -336,8 +333,13 @@ export const InventoryCountModal: React.FC<InventoryCountModalProps> = ({
                       return (
                         <tr key={p.id} className="hover:bg-slate-800/40 transition-colors">
                           <td className="py-2.5 px-3">
-                            <div className="font-semibold text-white">{p.name}</div>
-                            <div className="text-[10px] font-mono text-slate-400">
+                            <div className="flex items-center gap-2">
+                              <span className="px-1.5 py-0.5 rounded bg-orange-500/15 border border-orange-500/30 text-[10px] font-mono font-bold text-orange-400 shrink-0">
+                                {getProductDisplayRef(p)}
+                              </span>
+                              <span className="font-semibold text-white">{p.name}</span>
+                            </div>
+                            <div className="text-[10px] font-mono text-slate-400 mt-0.5">
                               {p.sku} · {p.category.split(' & ')[0]}
                             </div>
                           </td>

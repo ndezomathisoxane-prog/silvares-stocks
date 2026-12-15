@@ -120,6 +120,7 @@ export const INITIAL_CUSTOMERS: Customer[] = [
 export const INITIAL_PRODUCTS: Product[] = [
   {
     id: 'p1',
+    reference: 'REF-0001',
     sku: 'HUI-DIN-01',
     barcode: '604400012301',
     name: 'Huile Végétale Dinor 1L',
@@ -139,6 +140,7 @@ export const INITIAL_PRODUCTS: Product[] = [
   },
   {
     id: 'p2',
+    reference: 'REF-0002',
     sku: 'SUC-CSS-02',
     barcode: '604400012302',
     name: 'Sucre Morceaux CSS 1kg',
@@ -158,6 +160,7 @@ export const INITIAL_PRODUCTS: Product[] = [
   },
   {
     id: 'p3',
+    reference: 'REF-0003',
     sku: 'RIZ-PAR-03',
     barcode: '604400012303',
     name: 'Riz Parfumé Jasmin 5kg',
@@ -177,6 +180,7 @@ export const INITIAL_PRODUCTS: Product[] = [
   },
   {
     id: 'p4',
+    reference: 'REF-0004',
     sku: 'EAU-KIR-04',
     barcode: '604400012304',
     name: 'Eau Minérale Kirène 1.5L (Pack 6)',
@@ -196,6 +200,7 @@ export const INITIAL_PRODUCTS: Product[] = [
   },
   {
     id: 'p5',
+    reference: 'REF-0005',
     sku: 'JUS-PRE-05',
     barcode: '604400012305',
     name: 'Jus Présséa Mangue-Passion 1L',
@@ -215,6 +220,7 @@ export const INITIAL_PRODUCTS: Product[] = [
   },
   {
     id: 'p6',
+    reference: 'REF-0006',
     sku: 'SAV-MAD-06',
     barcode: '604400012306',
     name: 'Savon Madar Citron 250g',
@@ -234,6 +240,7 @@ export const INITIAL_PRODUCTS: Product[] = [
   },
   {
     id: 'p7',
+    reference: 'REF-0007',
     sku: 'DET-ARI-07',
     barcode: '604400012307',
     name: 'Lessive Ariel Touche Fraîcheur 2kg',
@@ -253,6 +260,7 @@ export const INITIAL_PRODUCTS: Product[] = [
   },
   {
     id: 'p8',
+    reference: 'REF-0008',
     sku: 'PNT-DUL-08',
     barcode: '604400012308',
     name: 'Peinture Dulux Blanc Mat 10L',
@@ -272,6 +280,7 @@ export const INITIAL_PRODUCTS: Product[] = [
   },
   {
     id: 'p9',
+    reference: 'REF-0009',
     sku: 'AMP-PHI-09',
     barcode: '604400012309',
     name: 'Ampoule LED Philips 12W E27 Blanc Chaud',
@@ -291,6 +300,7 @@ export const INITIAL_PRODUCTS: Product[] = [
   },
   {
     id: 'p10',
+    reference: 'REF-0010',
     sku: 'TSH-POL-10',
     barcode: '604400012310',
     name: 'Polo Piqué Coton Premium Silvares',
@@ -310,6 +320,7 @@ export const INITIAL_PRODUCTS: Product[] = [
   },
   {
     id: 'p11',
+    reference: 'REF-0011',
     sku: 'BOU-CEN-11',
     barcode: '604400012311',
     name: 'Boubou Traditionnel Bazin Riche Brodé',
@@ -329,6 +340,7 @@ export const INITIAL_PRODUCTS: Product[] = [
   },
   {
     id: 'p12',
+    reference: 'REF-0012',
     sku: 'CAB-USB-12',
     barcode: '604400012312',
     name: 'Câble USB-C Tressé Charge Rapide 65W 2m',
@@ -348,6 +360,7 @@ export const INITIAL_PRODUCTS: Product[] = [
   },
   {
     id: 'p13',
+    reference: 'REF-0013',
     sku: 'CAF-TOU-13',
     barcode: '604400012313',
     name: 'Café Touba Moulu Tradition 500g',
@@ -367,6 +380,7 @@ export const INITIAL_PRODUCTS: Product[] = [
   },
   {
     id: 'p14',
+    reference: 'REF-0014',
     sku: 'LAI-GLO-14',
     barcode: '604400012314',
     name: 'Lait en Poudre Gloria Boîte 900g',

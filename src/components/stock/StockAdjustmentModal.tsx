@@ -1,6 +1,8 @@
 import React, { useMemo, useState } from 'react';
 import { useApp } from '../../context/AppContext';
-import { StockMovement } from '../../types';
+import { Product, StockMovement } from '../../types';
+import { getProductDisplayRef } from '../../utils/productReference';
+import { ProductSearchPicker } from './ProductSearchPicker';
 import {
   AlertCircle,
   ArrowDownRight,
@@ -126,6 +128,26 @@ export const StockAdjustmentModal: React.FC<StockAdjustmentModalProps> = ({
         unitCost: unused.purchasePrice,
       },
     ]);
+    setError(null);
+  };
+
+  const handleSelectPickerProduct = (prod: Product) => {
+    setLines((prev) => {
+      const existingIdx = prev.findIndex((l) => l.productId === prod.id);
+      if (existingIdx >= 0) {
+        return prev.map((l, idx) =>
+          idx === existingIdx ? { ...l, quantity: l.quantity + 1 } : l
+        );
+      }
+      return [
+        ...prev,
+        {
+          productId: prod.id,
+          quantity: 1,
+          unitCost: prod.purchasePrice,
+        },
+      ];
+    });
     setError(null);
   };
 
@@ -279,12 +301,13 @@ export const StockAdjustmentModal: React.FC<StockAdjustmentModalProps> = ({
 
     autoTable(doc, {
       startY: afterMetaY + 6,
-      head: [['N°', 'SKU', 'Désignation Article', 'Avant → Après', 'Qté', 'P.U. HT', 'Montant HT']],
+      head: [['N°', 'Réf. / SKU', 'Désignation Article', 'Avant → Après', 'Qté', 'P.U. HT', 'Montant HT']],
       body: validatedSlip.movements.map((m, idx) => {
         const absQ = Math.abs(m.quantity);
+        const refLabel = m.productReference ? `${m.productReference} (${m.sku || '-'})` : m.sku || '-';
         return [
           String(idx + 1),
-          m.sku || '-',
+          refLabel,
           sanitizePdfText(m.productName),
           `${m.previousStock ?? '-'} → ${m.newStock ?? '-'}`,
           `${validatedSlip.direction === 'ENTREE' ? '+' : '-'}${absQ}`,
@@ -430,7 +453,7 @@ export const StockAdjustmentModal: React.FC<StockAdjustmentModalProps> = ({
                 <thead>
                   <tr className="bg-slate-950 text-white text-[10px] uppercase">
                     <th className="py-2 px-2.5 border border-slate-800 w-10 text-center">N°</th>
-                    <th className="py-2 px-2.5 border border-slate-800">Article &amp; SKU</th>
+                    <th className="py-2 px-2.5 border border-slate-800">Article &amp; Référence</th>
                     <th className="py-2 px-2.5 border border-slate-800 text-center">
                       Stock Avant → Après
                     </th>
@@ -449,7 +472,10 @@ export const StockAdjustmentModal: React.FC<StockAdjustmentModalProps> = ({
                         </td>
                         <td className="py-2 px-2.5 border border-slate-300">
                           <div className="font-semibold text-slate-900">{m.productName}</div>
-                          <div className="text-[10px] font-mono text-slate-500">{m.sku}</div>
+                          <div className="text-[10px] font-mono text-slate-500">
+                            {m.productReference ? `${m.productReference} · ` : ''}
+                            {m.sku}
+                          </div>
                         </td>
                         <td className="py-2 px-2.5 border border-slate-300 text-center font-mono tabular-nums">
                           {m.previousStock ?? '-'} → {m.newStock ?? '-'}
@@ -620,6 +646,23 @@ export const StockAdjustmentModal: React.FC<StockAdjustmentModalProps> = ({
                 </div>
               </div>
 
+              {/* Quick Search by Product Reference */}
+              {products.length > 0 && (
+                <div className="p-3.5 bg-slate-950/60 border border-white/10 rounded-xl space-y-2">
+                  <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                    Recherche Rapide par Référence Produit (Entrée pour ajouter)
+                  </div>
+                  <ProductSearchPicker
+                    products={products}
+                    onSelectProduct={handleSelectPickerProduct}
+                    getAvailableStock={(id) => getProductStockInBoutique(id, boutiqueId)}
+                    addedProductIds={lines.map((l) => l.productId)}
+                    formatPrice={formatMoney}
+                    showPrice
+                  />
+                </div>
+              )}
+
               {/* Bordereau Lines Table */}
               <div className="border border-white/15 rounded-xl overflow-hidden bg-slate-950/40">
                 <div className="px-4 py-2.5 border-b border-white/10 flex items-center justify-between bg-slate-950">
@@ -692,7 +735,7 @@ export const StockAdjustmentModal: React.FC<StockAdjustmentModalProps> = ({
                                 >
                                   {products.map((p) => (
                                     <option key={p.id} value={p.id}>
-                                      {p.name} ({p.sku})
+                                      [{getProductDisplayRef(p)}] {p.name} ({p.sku})
                                     </option>
                                   ))}
                                 </select>

@@ -1,7 +1,6 @@
 import React, { useState } from 'react';
 import { MainTab, useApp } from '../context/AppContext';
 import { useSubscription } from '../context/SubscriptionContext';
-import { useBrandConfig } from '../config/brand.config';
 import { User } from '../types';
 import {
   Store,
@@ -17,7 +16,6 @@ import {
   EyeOff,
   AlertCircle,
   X,
-  LayoutGrid,
   HardDrive,
   Database,
   CreditCard,
@@ -39,7 +37,6 @@ export const Header: React.FC = () => {
     resetToDefaults,
   } = useApp();
   const { status: subscriptionStatus, openUpgradeModal } = useSubscription();
-  const brand = useBrandConfig();
 
   const [showRoleMenu, setShowRoleMenu] = useState(false);
   const [showBoutiqueMenu, setShowBoutiqueMenu] = useState(false);
@@ -57,7 +54,6 @@ export const Header: React.FC = () => {
   const isBoutiqueLockedForSeller = isSeller && currentUser.boutiqueId !== 'all';
 
   const tabTitles: Record<MainTab, string> = {
-    menu: 'Menu Principal',
     pos: 'Comptoir POS',
     stock: 'Stocks & Inventaire',
     purchases: 'Achats & Fournisseurs',
@@ -91,63 +87,20 @@ export const Header: React.FC = () => {
   };
 
   return (
-    <header className="sticky top-0 z-40 bg-slate-950/95 backdrop-blur-md border-b border-white/10 text-slate-100">
+    <header className="no-print sticky top-0 z-20 bg-slate-950/95 backdrop-blur-md border-b border-white/10 text-slate-100">
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-4 sm:gap-8">
-        
-        {/* Zone 1: Brand wordmark + quiet active section indicator */}
-        <div className="flex items-center gap-3 min-w-0">
-          <button
-            type="button"
-            onClick={() => setActiveTab('menu')}
-            className="flex items-center gap-2.5 shrink-0 hover:opacity-90 transition-opacity"
-            title="Retour au Menu principal"
-          >
-            {brand.logo.imageUrl ? (
-              <img
-                src={brand.logo.imageUrl}
-                alt={brand.logo.altText}
-                referrerPolicy="no-referrer"
-                className="w-8 h-8 rounded-lg object-contain border border-white/15 bg-white p-0.5 shrink-0"
-              />
-            ) : (
-              <div
-                className="w-8 h-8 rounded-lg flex items-center justify-center font-extrabold text-sm tracking-tight shrink-0"
-                style={{
-                  backgroundColor: brand.colors.primary,
-                  color: brand.colors.primaryContrast,
-                }}
-              >
-                {organization.tradeName.charAt(0).toUpperCase()}
-              </div>
-            )}
-            <span className="text-base lg:text-lg font-bold tracking-tight text-white whitespace-nowrap">
-              {organization.tradeName}
-            </span>
-          </button>
-
-          {activeTab !== 'menu' && (
-            <div className="hidden sm:flex items-center gap-2 text-xs text-slate-400 min-w-0">
-              <span aria-hidden="true">/</span>
-              <span className="font-semibold text-white truncate">{tabTitles[activeTab]}</span>
-            </div>
-          )}
+        {/* Contextual Workspace Breadcrumb */}
+        <div className="flex items-center gap-2.5 min-w-0">
+          <span className="hidden sm:inline text-xs font-medium text-slate-400 truncate max-w-[180px]">
+            {organization.tradeName}
+          </span>
+          <span className="hidden sm:inline text-slate-600" aria-hidden="true">
+            /
+          </span>
+          <h1 className="text-sm sm:text-base font-bold tracking-tight text-white truncate">
+            {tabTitles[activeTab]}
+          </h1>
         </div>
-
-        {/* Zone 2: Clean single Menu navigation control */}
-        <nav className="flex items-center shrink-0">
-          <button
-            type="button"
-            onClick={() => setActiveTab('menu')}
-            className={`flex items-center gap-2 px-3.5 py-1.5 text-xs sm:text-sm font-bold rounded-lg transition-colors whitespace-nowrap shrink-0 ${
-              activeTab === 'menu'
-                ? 'bg-white text-slate-950 border border-white shadow-sm'
-                : 'bg-slate-900 hover:bg-slate-800 text-white border border-white/15'
-            }`}
-          >
-            <LayoutGrid className="w-4 h-4" />
-            <span>Menu</span>
-          </button>
-        </nav>
 
         {/* Zone 3: Context Controls & User Account Menu */}
         <div className="flex items-center gap-2.5 shrink-0">

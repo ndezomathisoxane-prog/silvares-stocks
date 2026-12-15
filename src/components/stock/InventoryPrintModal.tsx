@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { useApp } from '../../context/AppContext';
 import { Product } from '../../types';
+import { getProductDisplayRef } from '../../utils/productReference';
 import { X, Printer, FileDown, ClipboardList, Layers, Loader2 } from 'lucide-react';
 import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
@@ -172,6 +173,7 @@ export const InventoryPrintModal: React.FC<InventoryPrintModalProps> = ({
           startY: afterKpiY + 5,
           head: [
             [
+              'Référence',
               'SKU',
               'Code-barres',
               'Désignation Article',
@@ -185,6 +187,7 @@ export const InventoryPrintModal: React.FC<InventoryPrintModalProps> = ({
           body: itemsToPrint.map((p) => {
             const qty = getProductStockInBoutique(p.id, selectedBoutiqueId);
             return [
+              getProductDisplayRef(p),
               p.sku,
               p.barcode,
               sanitizePdfText(p.name),
@@ -207,10 +210,10 @@ export const InventoryPrintModal: React.FC<InventoryPrintModalProps> = ({
             minCellHeight: 8,
           },
           columnStyles: {
-            4: { halign: 'center' },
-            5: { cellWidth: 26 },
-            6: { cellWidth: 20 },
-            7: { cellWidth: 42 },
+            5: { halign: 'center' },
+            6: { cellWidth: 24 },
+            7: { cellWidth: 18 },
+            8: { cellWidth: 38 },
           },
           margin: { left: 14, right: 14, bottom: 24 },
         });
@@ -219,6 +222,7 @@ export const InventoryPrintModal: React.FC<InventoryPrintModalProps> = ({
           startY: afterKpiY + 5,
           head: [
             [
+              'Référence',
               'SKU',
               'Désignation Article',
               'Catégorie',
@@ -234,6 +238,7 @@ export const InventoryPrintModal: React.FC<InventoryPrintModalProps> = ({
             const qty = getProductStockInBoutique(p.id, selectedBoutiqueId);
             const val = qty * p.purchasePrice;
             return [
+              getProductDisplayRef(p),
               p.sku,
               sanitizePdfText(p.name),
               sanitizePdfText(p.category.split(' & ')[0]),
@@ -256,11 +261,11 @@ export const InventoryPrintModal: React.FC<InventoryPrintModalProps> = ({
             textColor: [15, 23, 42],
           },
           columnStyles: {
-            4: { halign: 'center' },
             5: { halign: 'center' },
-            6: { halign: 'right' },
+            6: { halign: 'center' },
             7: { halign: 'right' },
-            8: { halign: 'right', fontStyle: 'bold' },
+            8: { halign: 'right' },
+            9: { halign: 'right', fontStyle: 'bold' },
           },
           margin: { left: 14, right: 14, bottom: 24 },
         });
@@ -479,7 +484,7 @@ export const InventoryPrintModal: React.FC<InventoryPrintModalProps> = ({
             <table className="w-full text-left border-collapse text-[11px]">
               <thead>
                 <tr className="bg-slate-900 text-white uppercase text-[10px] font-bold">
-                  <th className="py-2 px-2.5 border border-slate-700">SKU / EAN</th>
+                  <th className="py-2 px-2.5 border border-slate-700">Réf. / SKU / EAN</th>
                   <th className="py-2 px-2.5 border border-slate-700">Désignation</th>
                   <th className="py-2 px-2.5 border border-slate-700">Catégorie</th>
                   <th className="py-2 px-2.5 border border-slate-700 text-center">Stock Info.</th>
@@ -521,7 +526,9 @@ export const InventoryPrintModal: React.FC<InventoryPrintModalProps> = ({
                       className={idx % 2 === 0 ? 'bg-white' : 'bg-slate-50'}
                     >
                       <td className="py-2 px-2.5 border border-slate-300 font-mono text-[10px] text-slate-700">
-                        <div className="font-bold text-slate-900">{p.sku}</div>
+                        <div className="font-bold text-slate-900">
+                          {getProductDisplayRef(p)} · {p.sku}
+                        </div>
                         <div>{p.barcode}</div>
                       </td>
                       <td className="py-2 px-2.5 border border-slate-300 font-semibold text-slate-900">

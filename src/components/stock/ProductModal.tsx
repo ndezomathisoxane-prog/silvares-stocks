@@ -1,7 +1,8 @@
 import React, { useState } from 'react';
 import { useApp } from '../../context/AppContext';
 import { Product, ProductCategory } from '../../types';
-import { X, Sparkles, Check, Calculator } from 'lucide-react';
+import { generateNextProductReference } from '../../utils/productReference';
+import { X, Sparkles, Check, Calculator, Tag } from 'lucide-react';
 
 interface ProductModalProps {
   product?: Product | null;
@@ -9,9 +10,12 @@ interface ProductModalProps {
 }
 
 export const ProductModal: React.FC<ProductModalProps> = ({ product, onClose }) => {
-  const { addProduct, updateProduct, boutiques, formatMoney } = useApp();
+  const { products, addProduct, updateProduct, boutiques, formatMoney } = useApp();
 
   const [name, setName] = useState(product?.name || '');
+  const [reference, setReference] = useState(
+    () => product?.reference || generateNextProductReference(products)
+  );
   const [sku, setSku] = useState(product?.sku || '');
   const [barcode, setBarcode] = useState(product?.barcode || '');
   const [category, setCategory] = useState<ProductCategory>(
@@ -63,6 +67,18 @@ export const ProductModal: React.FC<ProductModalProps> = ({ product, onClose }) 
     }
   };
 
+  const duplicateReference = reference.trim()
+    ? products.some(
+        (p) =>
+          p.id !== product?.id &&
+          (p.reference || '').trim().toLowerCase() === reference.trim().toLowerCase()
+      )
+    : false;
+
+  const handleGenerateReference = () => {
+    setReference(generateNextProductReference(products));
+  };
+
   const handleGenerateBarcode = () => {
     const random12 = '6044' + Math.floor(10000000 + Math.random() * 90000000).toString();
     setBarcode(random12);
@@ -72,6 +88,7 @@ export const ProductModal: React.FC<ProductModalProps> = ({ product, onClose }) 
     e.preventDefault();
     if (!name.trim()) return;
 
+    const resolvedRef = reference.trim() || generateNextProductReference(products);
     const stockArray = Object.entries(stocks).map(([boutiqueId, quantity]) => ({
       boutiqueId,
       quantity: Number(quantity) || 0,
@@ -81,6 +98,7 @@ export const ProductModal: React.FC<ProductModalProps> = ({ product, onClose }) 
       updateProduct({
         ...product,
         name: name.trim(),
+        reference: resolvedRef,
         sku: sku.trim() || `SKU-${Date.now().toString().slice(-5)}`,
         barcode: barcode.trim() || `6044${Date.now().toString().slice(-8)}`,
         category,
@@ -96,6 +114,7 @@ export const ProductModal: React.FC<ProductModalProps> = ({ product, onClose }) 
     } else {
       const created = addProduct({
         name: name.trim(),
+        reference: resolvedRef,
         sku: sku.trim() || `SKU-${Date.now().toString().slice(-5)}`,
         barcode: barcode.trim() || `6044${Date.now().toString().slice(-8)}`,
         category,
@@ -187,8 +206,42 @@ export const ProductModal: React.FC<ProductModalProps> = ({ product, onClose }) 
             </div>
 
             <div>
+              <div className="flex items-center justify-between mb-1">
+                <label className="text-xs font-semibold text-slate-300 flex items-center gap-1">
+                  <Tag className="w-3 h-3 text-orange-400" />
+                  <span>Référence Produit * :</span>
+                </label>
+                <button
+                  type="button"
+                  onClick={handleGenerateReference}
+                  className="text-[10px] text-orange-400 hover:text-orange-300 flex items-center gap-1 font-mono"
+                >
+                  <Sparkles className="w-3 h-3" />
+                  Générer
+                </button>
+              </div>
+              <input
+                type="text"
+                required
+                value={reference}
+                onChange={(e) => setReference(e.target.value)}
+                placeholder="Ex: REF-0015"
+                className={`w-full px-3 py-2 bg-slate-800 border rounded-lg text-xs text-orange-300 font-mono font-bold focus:outline-none ${
+                  duplicateReference
+                    ? 'border-amber-500'
+                    : 'border-slate-700 focus:border-orange-500'
+                }`}
+              />
+              {duplicateReference && (
+                <span className="text-[10px] text-amber-400 mt-0.5 block">
+                  Attention : cette référence est déjà attribuée à un autre produit.
+                </span>
+              )}
+            </div>
+
+            <div>
               <label className="block text-xs font-semibold text-slate-300 mb-1">
-                Code SKU Référence :
+                Code SKU :
               </label>
               <input
                 type="text"

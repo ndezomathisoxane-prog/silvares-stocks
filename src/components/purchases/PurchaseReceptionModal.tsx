@@ -175,7 +175,14 @@ export const PurchaseReceptionModal: React.FC<PurchaseReceptionModalProps> = ({
                         </td>
                         <td className="py-2.5 px-3">
                           <div className="font-semibold text-white">{line.productName}</div>
-                          <div className="text-[10px] font-mono text-slate-400">{line.sku}</div>
+                          <div className="text-[10px] font-mono text-slate-400">
+                            {line.productReference ? (
+                              <span className="text-orange-400 font-bold mr-1.5">
+                                {line.productReference}
+                              </span>
+                            ) : null}
+                            {line.sku}
+                          </div>
                         </td>
                         <td className="py-2.5 px-2 text-center font-mono tabular-nums text-slate-400">
                           {line.orderedQuantity} {line.unit}

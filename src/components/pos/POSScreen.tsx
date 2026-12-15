@@ -39,6 +39,11 @@ import { ReceiptModal } from './ReceiptModal';
 import { ShiftClosureModal } from './ShiftClosureModal';
 import { ReturnsModal } from './ReturnsModal';
 import { RecentReceiptsPanel } from './RecentReceiptsPanel';
+import {
+  findExactProductMatch,
+  getProductDisplayRef,
+  matchesProductSearch,
+} from '../../utils/productReference';
 
 export const POSScreen: React.FC = () => {
   const {
@@ -123,28 +128,16 @@ export const POSScreen: React.FC = () => {
   const filteredProducts = products.filter((p) => {
     if (onlyFavorites && !p.isFavorite) return false;
     if (selectedCategory !== 'all' && p.category !== selectedCategory) return false;
-    if (!searchQuery) return true;
-
-    const q = searchQuery.toLowerCase();
-    return (
-      p.name.toLowerCase().includes(q) ||
-      p.barcode.toLowerCase().includes(q) ||
-      p.sku.toLowerCase().includes(q) ||
-      p.category.toLowerCase().includes(q)
-    );
+    return matchesProductSearch(p, searchQuery);
   });
 
-  // Barcode quick scan handler
+  // Barcode / Reference quick scan handler
   const handleBarcodeSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!searchQuery.trim()) return;
 
-    // Search exact barcode or SKU first
-    const matched = products.find(
-      (p) =>
-        p.barcode.toLowerCase() === searchQuery.toLowerCase().trim() ||
-        p.sku.toLowerCase() === searchQuery.toLowerCase().trim()
-    );
+    // Search exact reference, barcode, or SKU first
+    const matched = findExactProductMatch(products, searchQuery);
 
     if (matched) {
       addToCart(matched);
@@ -265,6 +258,7 @@ export const POSScreen: React.FC = () => {
       return {
         productId: item.product.id,
         productName: item.product.name,
+        productReference: item.product.reference,
         sku: item.product.sku,
         unitPrice: item.product.sellingPrice,
         purchasePrice: item.product.purchasePrice,
@@ -389,6 +383,7 @@ export const POSScreen: React.FC = () => {
       return {
         productId: item.product.id,
         productName: item.product.name,
+        productReference: item.product.reference,
         sku: item.product.sku,
         unitPrice: item.product.sellingPrice,
         quantity: item.quantity,
@@ -574,7 +569,7 @@ export const POSScreen: React.FC = () => {
                 <input
                   ref={barcodeInputRef}
                   type="text"
-                  placeholder="Rechercher produit, code-barres (ex: 604400012301) ou référence SKU..."
+                  placeholder="Rechercher par référence (REF-0001), nom, code-barres ou SKU..."
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
                   className="w-full pl-9 pr-10 py-2 bg-slate-800 border border-slate-700 rounded-lg text-xs text-white placeholder-slate-500 focus:outline-none focus:border-emerald-500 font-medium"
@@ -704,8 +699,8 @@ export const POSScreen: React.FC = () => {
                   {/* Price & Stock info */}
                   <div className="mt-3 pt-2 border-t border-slate-800/80 flex items-end justify-between gap-1">
                     <div>
-                      <div className="text-[10px] font-mono text-slate-400">
-                        {product.sku}
+                      <div className="text-[10px] font-mono text-orange-400 font-bold">
+                        {getProductDisplayRef(product)} · <span className="text-slate-400 font-normal">{product.sku}</span>
                       </div>
                       <div className="text-xs font-bold font-mono text-white tabular-nums">
                         {formatMoney(product.sellingPrice)}

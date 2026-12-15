@@ -83,7 +83,12 @@ export const PurchasesScreen: React.FC = () => {
       return (
         po.orderNumber.toLowerCase().includes(q) ||
         po.supplierName.toLowerCase().includes(q) ||
-        po.items.some((i) => i.productName.toLowerCase().includes(q))
+        po.items.some(
+          (i) =>
+            i.productName.toLowerCase().includes(q) ||
+            (i.productReference || '').toLowerCase().includes(q) ||
+            i.sku.toLowerCase().includes(q)
+        )
       );
     });
   }, [scopedOrders, statusFilter, searchQuery]);
@@ -219,9 +224,9 @@ export const PurchasesScreen: React.FC = () => {
 
     autoTable(doc, {
       startY: afterMetaY + 6,
-      head: [['SKU', 'Désignation Article', 'Quantité', 'Prix Unit. HT', 'TVA', 'Total HT']],
+      head: [['Réf. / SKU', 'Désignation Article', 'Quantité', 'Prix Unit. HT', 'TVA', 'Total HT']],
       body: order.items.map((i) => [
-        i.sku,
+        i.productReference ? `${i.productReference} (${i.sku})` : i.sku,
         sanitizePdfText(i.productName),
         `${i.quantity} ${i.unit}`,
         sanitizePdfText(formatMoney(i.unitCost)),
@@ -398,7 +403,7 @@ export const PurchasesScreen: React.FC = () => {
               <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
               <input
                 type="text"
-                placeholder="Rechercher par N° bon, fournisseur ou article..."
+                placeholder="Rechercher par N° bon, fournisseur, référence ou article..."
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 className="w-full pl-9 pr-3 py-1.5 bg-slate-800 border border-slate-700 rounded-lg text-xs text-white placeholder-slate-500 focus:outline-none focus:border-emerald-500"
@@ -631,6 +636,11 @@ export const PurchasesScreen: React.FC = () => {
                               >
                                 <div className="min-w-0 flex-1">
                                   <div className="font-medium text-slate-100 truncate">
+                                    {item.productReference && (
+                                      <span className="text-[10px] font-mono font-bold text-orange-400 mr-1.5">
+                                        {item.productReference}
+                                      </span>
+                                    )}
                                     {item.productName}
                                   </div>
                                   <div className="text-[11px] font-mono tabular-nums text-slate-400">

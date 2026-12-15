@@ -1,6 +1,8 @@
 import React, { useState } from 'react';
 import { useApp } from '../../context/AppContext';
-import { TransferNote } from '../../types';
+import { Product, TransferNote } from '../../types';
+import { getProductDisplayRef } from '../../utils/productReference';
+import { ProductSearchPicker } from './ProductSearchPicker';
 import { X, Plus, Trash2, Printer, CheckCircle } from 'lucide-react';
 
 interface StockTransferModalProps {
@@ -35,6 +37,19 @@ export const StockTransferModal: React.FC<StockTransferModalProps> = ({ onClose 
 
   const addItemRow = () => {
     setTransferItems((prev) => [...prev, { productId: products[0]?.id || '', quantity: 5 }]);
+  };
+
+  const handleSelectPickerProduct = (prod: Product) => {
+    setTransferItems((prev) => {
+      const existingIdx = prev.findIndex((i) => i.productId === prod.id);
+      if (existingIdx >= 0) {
+        return prev.map((item, idx) =>
+          idx === existingIdx ? { ...item, quantity: item.quantity + 1 } : item
+        );
+      }
+      return [...prev, { productId: prod.id, quantity: 1 }];
+    });
+    setError(null);
   };
 
   const removeItemRow = (idx: number) => {
@@ -140,7 +155,10 @@ export const StockTransferModal: React.FC<StockTransferModalProps> = ({ onClose 
                   {createdNote.items.map((item, idx) => (
                     <tr key={idx} className={idx % 2 === 0 ? 'bg-white' : 'bg-slate-50'}>
                       <td className="py-1.5 px-2 border border-slate-300 text-center">{idx + 1}</td>
-                      <td className="py-1.5 px-2 border border-slate-300">{item.productName}</td>
+                      <td className="py-1.5 px-2 border border-slate-300">
+                        {item.productReference ? `[${item.productReference}] ` : ''}
+                        {item.productName}
+                      </td>
                       <td className="py-1.5 px-2 border border-slate-300 text-right font-bold tabular-nums">
                         {item.quantity} unités
                       </td>
@@ -256,6 +274,21 @@ export const StockTransferModal: React.FC<StockTransferModalProps> = ({ onClose 
                 </div>
               </div>
 
+              {/* Quick Search by Product Reference */}
+              {products.length > 0 && (
+                <div className="p-3.5 bg-slate-950/60 border border-white/10 rounded-xl space-y-2">
+                  <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                    Rechercher un Article par Référence (Stock Source)
+                  </div>
+                  <ProductSearchPicker
+                    products={products}
+                    onSelectProduct={handleSelectPickerProduct}
+                    getAvailableStock={(id) => getProductStockInBoutique(id, sourceId)}
+                    addedProductIds={transferItems.map((i) => i.productId)}
+                  />
+                </div>
+              )}
+
               {/* Numbered Transfer Lines Table */}
               <div className="border border-white/15 rounded-xl overflow-hidden bg-slate-950/40">
                 <div className="px-4 py-2.5 border-b border-white/10 bg-slate-950 flex items-center justify-between">
@@ -302,7 +335,7 @@ export const StockTransferModal: React.FC<StockTransferModalProps> = ({ onClose 
                                   const stockCount = getProductStockInBoutique(p.id, sourceId);
                                   return (
                                     <option key={p.id} value={p.id}>
-                                      {p.name} (Dispo source : {stockCount} {p.unit})
+                                      [{getProductDisplayRef(p)}] {p.name} (Dispo source : {stockCount} {p.unit})
                                     </option>
                                   );
                                 })}

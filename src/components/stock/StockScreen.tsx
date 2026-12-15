@@ -25,6 +25,7 @@ import { StockTransferModal } from './StockTransferModal';
 import { InventoryCountModal } from './InventoryCountModal';
 import { InventoryPrintModal } from './InventoryPrintModal';
 import { PriceCalculatorModal } from './PriceCalculatorModal';
+import { getProductDisplayRef, matchesProductSearch } from '../../utils/productReference';
 
 const MOVEMENT_TYPE_LABELS: Record<StockMovementType, string> = {
   ENTREE_STOCK: 'Entrée manuelle',
@@ -109,14 +110,7 @@ export const StockScreen: React.FC = () => {
     if (statusFilter === 'alert' && (currentQty > p.minThreshold || currentQty === 0)) return false;
     if (statusFilter === 'normal' && currentQty <= p.minThreshold) return false;
 
-    if (!searchQuery) return true;
-    const q = searchQuery.toLowerCase();
-    return (
-      p.name.toLowerCase().includes(q) ||
-      p.sku.toLowerCase().includes(q) ||
-      p.barcode.toLowerCase().includes(q) ||
-      p.supplier.toLowerCase().includes(q)
-    );
+    return matchesProductSearch(p, searchQuery);
   });
 
   // Calculate stock valuations for active scope
@@ -144,6 +138,14 @@ export const StockScreen: React.FC = () => {
     );
   }, [stockMovements, selectedBoutiqueId]);
 
+  const productRefById = useMemo(() => {
+    const map = new Map<string, string>();
+    products.forEach((p) => {
+      if (p.reference) map.set(p.id, p.reference);
+    });
+    return map;
+  }, [products]);
+
   const filteredMovements = useMemo(() => {
     const q = movementSearch.trim().toLowerCase();
     return scopedMovements.filter((m) => {
@@ -151,15 +153,17 @@ export const StockScreen: React.FC = () => {
       if (movementDirectionFilter !== 'all' && dir !== movementDirectionFilter) return false;
       if (movementTypeFilter !== 'all' && m.type !== movementTypeFilter) return false;
       if (!q) return true;
+      const prodRef = m.productReference || productRefById.get(m.productId) || '';
       return (
         m.productName.toLowerCase().includes(q) ||
+        prodRef.toLowerCase().includes(q) ||
         (m.sku || '').toLowerCase().includes(q) ||
         m.reference.toLowerCase().includes(q) ||
         (m.reason || '').toLowerCase().includes(q) ||
         m.userName.toLowerCase().includes(q)
       );
     });
-  }, [scopedMovements, movementSearch, movementDirectionFilter, movementTypeFilter]);
+  }, [scopedMovements, movementSearch, movementDirectionFilter, movementTypeFilter, productRefById]);
 
   const movementStats = useMemo(() => {
     let entriesUnits = 0;
@@ -407,7 +411,7 @@ export const StockScreen: React.FC = () => {
               <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
               <input
                 type="text"
-                placeholder="Rechercher par nom, code SKU, code-barres ou fournisseur..."
+                placeholder="Rechercher par référence (REF-0001), nom, SKU, code-barres ou fournisseur..."
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 className="w-full pl-9 pr-3 py-1.5 bg-slate-950 border border-white/15 rounded-lg text-xs text-white placeholder-slate-500 focus:outline-none focus:border-emerald-500"
@@ -505,8 +509,13 @@ export const StockScreen: React.FC = () => {
                   return (
                     <tr key={product.id} className="hover:bg-slate-800/40 transition-colors">
                       <td className="py-3 px-4">
-                        <div className="font-semibold text-white">{product.name}</div>
-                        <div className="text-[10px] font-mono text-slate-500">
+                        <div className="flex items-center gap-2">
+                          <span className="px-1.5 py-0.5 rounded bg-orange-500/15 border border-orange-500/30 text-[10px] font-mono font-bold text-orange-400 shrink-0">
+                            {getProductDisplayRef(product)}
+                          </span>
+                          <span className="font-semibold text-white">{product.name}</span>
+                        </div>
+                        <div className="text-[10px] font-mono text-slate-500 mt-0.5">
                           {product.sku} · EAN: {product.barcode}
                         </div>
                       </td>
@@ -703,7 +712,7 @@ export const StockScreen: React.FC = () => {
                   <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
                   <input
                     type="text"
-                    placeholder="Filtrer par article, SKU, N° pièce, motif, opérateur..."
+                    placeholder="Filtrer par réf. produit, article, SKU, N° pièce, motif..."
                     value={movementSearch}
                     onChange={(e) => setMovementSearch(e.target.value)}
                     className="w-full pl-9 pr-3 py-1.5 bg-slate-950 border border-white/15 rounded-lg text-xs text-white placeholder-slate-500 focus:outline-none focus:border-emerald-500"
@@ -849,8 +858,15 @@ export const StockScreen: React.FC = () => {
                         </td>
 
                         <td className="py-3 px-4">
-                          <div className="text-white font-semibold">{m.productName}</div>
-                          {m.sku && <div className="text-[10px] font-mono text-slate-500">{m.sku}</div>}
+                          <div className="flex items-center gap-1.5">
+                            {(m.productReference || productRefById.get(m.productId)) && (
+                              <span className="px-1.5 py-0.5 rounded bg-orange-500/15 border border-orange-500/30 text-[10px] font-mono font-bold text-orange-400 shrink-0">
+                                {m.productReference || productRefById.get(m.productId)}
+                              </span>
+                            )}
+                            <span className="text-white font-semibold">{m.productName}</span>
+                          </div>
+                          {m.sku && <div className="text-[10px] font-mono text-slate-500 mt-0.5">{m.sku}</div>}
                         </td>
 
                         <td className="py-3 px-4 text-slate-300">{boutiqueName}</td>
@@ -1071,8 +1087,15 @@ export const StockScreen: React.FC = () => {
                                 {session.changes.map((c) => (
                                   <tr key={c.productId} className="hover:bg-slate-800/30">
                                     <td className="py-2.5 px-4">
-                                      <div className="text-white font-semibold">{c.productName}</div>
-                                      <div className="text-[10px] font-mono text-slate-500">{c.sku}</div>
+                                      <div className="flex items-center gap-1.5">
+                                        {(c.productReference || productRefById.get(c.productId)) && (
+                                          <span className="px-1.5 py-0.5 rounded bg-orange-500/15 border border-orange-500/30 text-[10px] font-mono font-bold text-orange-400 shrink-0">
+                                            {c.productReference || productRefById.get(c.productId)}
+                                          </span>
+                                        )}
+                                        <span className="text-white font-semibold">{c.productName}</span>
+                                      </div>
+                                      <div className="text-[10px] font-mono text-slate-500 mt-0.5">{c.sku}</div>
                                     </td>
                                     <td className="py-2.5 px-4 text-right font-mono tabular-nums text-slate-300">
                                       {c.previousQuantity} {c.unit}
@@ -1178,7 +1201,12 @@ export const StockScreen: React.FC = () => {
                     </div>
 
                     <div className="text-xs text-slate-300 bg-slate-900 p-2 rounded border border-white/5">
-                      {note.items.map((i) => `${i.quantity}x ${i.productName}`).join(' · ')}
+                      {note.items
+                        .map(
+                          (i) =>
+                            `${i.quantity}x ${i.productReference ? `[${i.productReference}] ` : ''}${i.productName}`
+                        )
+                        .join(' · ')}
                     </div>
 
                     {note.notes && (

@@ -27,6 +27,7 @@ import {
 } from 'recharts';
 import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
+import { getProductDisplayRef } from '../../utils/productReference';
 
 const sanitizePdfText = (value: string): string => value.replace(/[\u00A0\u202F]/g, ' ');
 
@@ -361,6 +362,7 @@ export const AnalyticsScreen: React.FC = () => {
         : activeBoutique?.name || 'Boutique';
 
     const stockHeaders = [
+      'Référence Produit',
       'SKU',
       'Code-barres',
       'Désignation',
@@ -381,6 +383,7 @@ export const AnalyticsScreen: React.FC = () => {
       const qty = getProductStockInBoutique(p.id, selectedBoutiqueId);
       const status = qty <= 0 ? 'Rupture' : qty <= p.minThreshold ? 'Critique' : 'Normal';
       return [
+        getProductDisplayRef(p),
         p.sku,
         p.barcode,
         p.name,
@@ -896,7 +899,7 @@ export const AnalyticsScreen: React.FC = () => {
           totalStockSellVal += qty * p.sellingPrice;
           const status = qty <= 0 ? 'Rupture' : qty <= p.minThreshold ? 'Critique' : 'Normal';
           return [
-            p.sku,
+            `${getProductDisplayRef(p)}`,
             sanitizePdfText(p.name),
             `${qty} ${p.unit}`,
             status,
@@ -918,7 +921,7 @@ export const AnalyticsScreen: React.FC = () => {
 
         autoTable(doc, {
           startY: cursorY,
-          head: [['SKU', 'Désignation Article', 'Stock', 'Statut', 'PA HT', 'PV TTC', 'Valeur HT']],
+          head: [['Référence', 'Désignation Article', 'Stock', 'Statut', 'PA HT', 'PV TTC', 'Valeur HT']],
           body:
             stockBody.length > 0
               ? [

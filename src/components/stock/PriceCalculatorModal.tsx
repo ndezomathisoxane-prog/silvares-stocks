@@ -1,6 +1,7 @@
 import React, { useState, useMemo } from 'react';
 import { useApp } from '../../context/AppContext';
 import { Product } from '../../types';
+import { getProductDisplayRef } from '../../utils/productReference';
 import { X, Calculator, Check, ArrowRight } from 'lucide-react';
 
 interface PriceCalculatorModalProps {
@@ -143,7 +144,7 @@ export const PriceCalculatorModal: React.FC<PriceCalculatorModalProps> = ({
               <option value="">-- Simulation libre (sans lier de produit) --</option>
               {products.map((p) => (
                 <option key={p.id} value={p.id}>
-                  {p.name} · Achat: {formatMoney(p.purchasePrice)} · Vente actuelle: {formatMoney(p.sellingPrice)}
+                  [{getProductDisplayRef(p)}] {p.name} · Achat: {formatMoney(p.purchasePrice)} · Vente actuelle: {formatMoney(p.sellingPrice)}
                 </option>
               ))}
             </select>

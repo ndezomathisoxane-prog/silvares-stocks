@@ -2,6 +2,12 @@ import React, { useState, useMemo } from 'react';
 import { useApp } from '../../context/AppContext';
 import { ProductCategory, PurchaseItem, PurchaseOrder } from '../../types';
 import {
+  findExactProductMatch,
+  generateNextProductReference,
+  getProductDisplayRef,
+  matchesProductSearch,
+} from '../../utils/productReference';
+import {
   X,
   Plus,
   Trash2,
@@ -21,6 +27,7 @@ interface PurchaseOrderModalProps {
 }
 
 interface CustomProductDraft {
+  reference: string;
   name: string;
   category: ProductCategory;
   unit: 'pièce' | 'carton' | 'kg' | 'litre' | 'paquet' | 'boîte';
@@ -103,6 +110,9 @@ export const PurchaseOrderModal: React.FC<PurchaseOrderModalProps> = ({
   const [categoryFilter, setCategoryFilter] = useState<string>('all');
   const [showCustomForm, setShowCustomForm] = useState(false);
 
+  const [customReference, setCustomReference] = useState(() =>
+    generateNextProductReference(products)
+  );
   const [customName, setCustomName] = useState('');
   const [customCategory, setCustomCategory] = useState<ProductCategory>('Alimentation & Épicerie');
   const [customUnit, setCustomUnit] = useState<
@@ -117,16 +127,9 @@ export const PurchaseOrderModal: React.FC<PurchaseOrderModalProps> = ({
   const selectedBoutique = boutiques.find((b) => b.id === boutiqueId);
 
   const filteredCatalogProducts = useMemo(() => {
-    const q = productSearch.trim().toLowerCase();
     return products.filter((p) => {
       if (categoryFilter !== 'all' && p.category !== categoryFilter) return false;
-      if (!q) return true;
-      return (
-        p.name.toLowerCase().includes(q) ||
-        p.sku.toLowerCase().includes(q) ||
-        p.barcode.toLowerCase().includes(q) ||
-        p.category.toLowerCase().includes(q)
-      );
+      return matchesProductSearch(p, productSearch);
     });
   }, [products, productSearch, categoryFilter]);
 
@@ -159,6 +162,7 @@ export const PurchaseOrderModal: React.FC<PurchaseOrderModalProps> = ({
         {
           productId: prod.id,
           productName: prod.name,
+          productReference: prod.reference,
           sku: prod.sku,
           unit: prod.unit,
           quantity: 10,
@@ -170,11 +174,28 @@ export const PurchaseOrderModal: React.FC<PurchaseOrderModalProps> = ({
     });
   };
 
+  const handleProductSearchKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (e.key !== 'Enter') return;
+    e.preventDefault();
+    if (!productSearch.trim()) return;
+    const exact = findExactProductMatch(products, productSearch);
+    if (exact) {
+      handleAddCatalogProduct(exact.id);
+      setProductSearch('');
+      return;
+    }
+    if (filteredCatalogProducts.length === 1) {
+      handleAddCatalogProduct(filteredCatalogProducts[0].id);
+      setProductSearch('');
+    }
+  };
+
   const handleAddCustomProduct = (e: React.FormEvent) => {
     e.preventDefault();
     if (!customName.trim() || customQty <= 0) return;
 
     const tempId = `custom-${Date.now()}-${Math.floor(Math.random() * 1000)}`;
+    const resolvedRef = customReference.trim() || generateNextProductReference(products);
     const generatedSku = `ACH-${String(Date.now()).slice(-5)}`;
     const safeCost = Math.max(0, customPurchasePrice);
     const safeQty = Math.max(1, customQty);
@@ -182,6 +203,7 @@ export const PurchaseOrderModal: React.FC<PurchaseOrderModalProps> = ({
     setCustomDrafts((prev) => ({
       ...prev,
       [tempId]: {
+        reference: resolvedRef,
         name: customName.trim(),
         category: customCategory,
         unit: customUnit,
@@ -196,6 +218,7 @@ export const PurchaseOrderModal: React.FC<PurchaseOrderModalProps> = ({
       {
         productId: tempId,
         productName: customName.trim(),
+        productReference: resolvedRef,
         sku: generatedSku,
         unit: customUnit,
         quantity: safeQty,
@@ -206,6 +229,7 @@ export const PurchaseOrderModal: React.FC<PurchaseOrderModalProps> = ({
     ]);
 
     setCustomName('');
+    setCustomReference(generateNextProductReference(products));
     setCustomQty(10);
     setShowCustomForm(false);
   };
@@ -218,6 +242,7 @@ export const PurchaseOrderModal: React.FC<PurchaseOrderModalProps> = ({
       return {
         productId: p.id,
         productName: p.name,
+        productReference: p.reference,
         sku: p.sku,
         unit: p.unit,
         quantity: suggestedQty,
@@ -238,6 +263,7 @@ export const PurchaseOrderModal: React.FC<PurchaseOrderModalProps> = ({
           ? {
               productId: prod.id,
               productName: prod.name,
+              productReference: prod.reference,
               sku: prod.sku,
               unit: prod.unit,
               quantity: item.quantity,
@@ -299,6 +325,7 @@ export const PurchaseOrderModal: React.FC<PurchaseOrderModalProps> = ({
       }
 
       const created = addProduct({
+        reference: draft.reference,
         sku: item.sku,
         barcode: `${Date.now().toString().slice(-10)}`,
         name: item.productName,
@@ -316,6 +343,7 @@ export const PurchaseOrderModal: React.FC<PurchaseOrderModalProps> = ({
       resolved.push({
         ...item,
         productId: created.id,
+        productReference: created.reference,
         sku: created.sku,
       });
     }
@@ -526,7 +554,20 @@ export const PurchaseOrderModal: React.FC<PurchaseOrderModalProps> = ({
                 onSubmit={handleAddCustomProduct}
                 className="p-3 bg-slate-900 border border-white/15 rounded-lg space-y-3"
               >
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                <div className="grid grid-cols-1 sm:grid-cols-4 gap-2.5">
+                  <div>
+                    <label className="block text-[11px] text-slate-400 mb-1">
+                      Référence produit *
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      value={customReference}
+                      onChange={(e) => setCustomReference(e.target.value)}
+                      placeholder="Ex: REF-0015"
+                      className="w-full px-3 py-1.5 bg-slate-950 border border-white/15 rounded-md font-mono font-bold text-orange-300 focus:outline-none focus:border-orange-500"
+                    />
+                  </div>
                   <div className="sm:col-span-2">
                     <label className="block text-[11px] text-slate-400 mb-1">
                       Nom du nouveau produit *
@@ -657,7 +698,8 @@ export const PurchaseOrderModal: React.FC<PurchaseOrderModalProps> = ({
                       type="text"
                       value={productSearch}
                       onChange={(e) => setProductSearch(e.target.value)}
-                      placeholder="Rechercher un produit du catalogue (nom, SKU, code-barres)..."
+                      onKeyDown={handleProductSearchKeyDown}
+                      placeholder="Rechercher par référence (ex: REF-0001), nom, SKU ou code-barres (Entrée pour ajouter)..."
                       className="w-full pl-8 pr-3 py-1.5 bg-slate-900 border border-white/15 rounded-lg text-xs text-white placeholder-slate-500 focus:outline-none focus:border-emerald-500"
                     />
                   </div>
@@ -675,7 +717,7 @@ export const PurchaseOrderModal: React.FC<PurchaseOrderModalProps> = ({
                   </select>
                 </div>
 
-                <div className="max-h-36 overflow-y-auto divide-y divide-white/5 border border-white/10 rounded-lg bg-slate-900/70">
+                <div className="max-h-40 overflow-y-auto divide-y divide-white/5 border border-white/10 rounded-lg bg-slate-900/70">
                   {filteredCatalogProducts.length === 0 ? (
                     <div className="p-4 text-center text-slate-500">
                       Aucun article trouvé. Cliquez sur « Nouveau produit hors catalogue » pour créer un article.
@@ -691,8 +733,13 @@ export const PurchaseOrderModal: React.FC<PurchaseOrderModalProps> = ({
                           className="px-3 py-2 flex items-center justify-between gap-3 hover:bg-slate-800/40 transition-colors"
                         >
                           <div className="min-w-0 flex-1">
-                            <div className="font-medium text-white truncate">{p.name}</div>
-                            <div className="text-[11px] text-slate-400 flex flex-wrap items-center gap-2 font-mono">
+                            <div className="flex items-center gap-2">
+                              <span className="px-1.5 py-0.5 rounded bg-orange-500/15 border border-orange-500/30 text-[10px] font-mono font-bold text-orange-400 shrink-0">
+                                {getProductDisplayRef(p)}
+                              </span>
+                              <span className="font-medium text-white truncate">{p.name}</span>
+                            </div>
+                            <div className="text-[11px] text-slate-400 flex flex-wrap items-center gap-2 font-mono mt-0.5">
                               <span>{p.sku}</span>
                               <span>·</span>
                               <span className={isLow ? 'text-amber-400 font-semibold' : ''}>
@@ -795,7 +842,8 @@ export const PurchaseOrderModal: React.FC<PurchaseOrderModalProps> = ({
                                   {item.productName}
                                 </div>
                                 <div className="text-[10px] font-mono text-slate-400">
-                                  Nouvel article · {item.sku} · {item.unit}
+                                  Nouvel article · {item.productReference ? `${item.productReference} · ` : ''}
+                                  {item.sku} · {item.unit}
                                 </div>
                               </div>
                             ) : (
@@ -806,7 +854,7 @@ export const PurchaseOrderModal: React.FC<PurchaseOrderModalProps> = ({
                               >
                                 {products.map((p) => (
                                   <option key={p.id} value={p.id}>
-                                    {p.name} ({p.sku})
+                                    [{getProductDisplayRef(p)}] {p.name} ({p.sku})
                                   </option>
                                 ))}
                               </select>

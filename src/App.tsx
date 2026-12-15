@@ -10,7 +10,7 @@ import { AppProvider, useApp } from './context/AppContext';
 import { SubscriptionProvider } from './context/SubscriptionContext';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { Header } from './components/Header';
-import { MenuScreen } from './components/menu/MenuScreen';
+import { Sidebar } from './components/Sidebar';
 import { POSScreen } from './components/pos/POSScreen';
 import { StockScreen } from './components/stock/StockScreen';
 import { PurchasesScreen } from './components/purchases/PurchasesScreen';
@@ -43,60 +43,64 @@ const MainContent: React.FC = () => {
   const isSeller = currentUser.role === 'VENDEUR';
 
   return (
-    <div className="min-h-full flex flex-col bg-slate-950 text-slate-100">
-      {/* Header Navigation */}
-      <Header />
+    <div className="min-h-screen flex bg-slate-950 text-slate-100">
+      {/* Left Vertical Navigation Sidebar */}
+      <Sidebar />
 
-      {/* Main Viewport Screen */}
-      <main className="flex-1 pb-12">
-        {(activeTab === 'menu' ||
-          (isSeller && activeTab !== 'pos' && activeTab !== 'expenses')) && <MenuScreen />}
-        {activeTab === 'pos' && <POSScreen />}
-        {activeTab === 'expenses' && <ExpensesScreen />}
-        {!isSeller && activeTab === 'stock' && <StockScreen />}
-        {!isSeller && activeTab === 'purchases' && <PurchasesScreen />}
-        {!isSeller && activeTab === 'analytics' && <AnalyticsScreen />}
-        {!isSeller && activeTab === 'sales_reps' && <SalesRepsScreen />}
-        {!isSeller && activeTab === 'drive' && <GoogleDriveScreen />}
-        {!isSeller && activeTab === 'admin' && <AdminScreen />}
-      </main>
+      {/* Workspace Content Column */}
+      <div className="flex-1 min-w-0 flex flex-col">
+        {/* Top Context Header */}
+        <Header />
 
-      {/* Clean quiet footer with Privacy & Terms links */}
-      <footer className="border-t border-slate-900 bg-slate-950 text-slate-500 text-xs py-4 px-4 sm:px-6 lg:px-8">
-        <div className="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-3">
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="font-semibold text-slate-400">{organization.tradeName}</span>
-            <span>·</span>
-            <span>{organization.name}</span>
-            <span>·</span>
-            <span className="text-emerald-400/80">NINEA {organization.taxId}</span>
-            <span>·</span>
-            <button
-              type="button"
-              onClick={() => setLegalModalTab('privacy')}
-              className="text-slate-400 hover:text-white hover:underline underline-offset-2 transition-colors"
-            >
-              Politique de confidentialité
-            </button>
-            <span>·</span>
-            <button
-              type="button"
-              onClick={() => setLegalModalTab('terms')}
-              className="text-slate-400 hover:text-white hover:underline underline-offset-2 transition-colors"
-            >
-              Conditions d&apos;utilisation
-            </button>
+        {/* Main Viewport Screen */}
+        <main className="flex-1 pb-12">
+          {(activeTab === 'pos' || (isSeller && activeTab !== 'expenses')) && <POSScreen />}
+          {activeTab === 'expenses' && <ExpensesScreen />}
+          {!isSeller && activeTab === 'stock' && <StockScreen />}
+          {!isSeller && activeTab === 'purchases' && <PurchasesScreen />}
+          {!isSeller && activeTab === 'analytics' && <AnalyticsScreen />}
+          {!isSeller && activeTab === 'sales_reps' && <SalesRepsScreen />}
+          {!isSeller && activeTab === 'drive' && <GoogleDriveScreen />}
+          {!isSeller && activeTab === 'admin' && <AdminScreen />}
+        </main>
+
+        {/* Clean quiet footer with Privacy & Terms links */}
+        <footer className="no-print border-t border-slate-900 bg-slate-950 text-slate-500 text-xs py-4 px-4 sm:px-6 lg:px-8">
+          <div className="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="font-semibold text-slate-400">{organization.tradeName}</span>
+              <span>·</span>
+              <span>{organization.name}</span>
+              <span>·</span>
+              <span className="text-emerald-400/80">NINEA {organization.taxId}</span>
+              <span>·</span>
+              <button
+                type="button"
+                onClick={() => setLegalModalTab('privacy')}
+                className="text-slate-400 hover:text-white hover:underline underline-offset-2 transition-colors"
+              >
+                Politique de confidentialité
+              </button>
+              <span>·</span>
+              <button
+                type="button"
+                onClick={() => setLegalModalTab('terms')}
+                className="text-slate-400 hover:text-white hover:underline underline-offset-2 transition-colors"
+              >
+                Conditions d&apos;utilisation
+              </button>
+            </div>
+
+            <div className="flex items-center gap-3 text-[11px] text-slate-500 font-mono">
+              <span>Réseau : {boutiques.length} site(s)</span>
+              <span>·</span>
+              <span>
+                Actif : {selectedBoutiqueId === 'all' ? 'Toutes' : currentBoutique?.name}
+              </span>
+            </div>
           </div>
-
-          <div className="flex items-center gap-3 text-[11px] text-slate-500 font-mono">
-            <span>Réseau : {boutiques.length} site(s)</span>
-            <span>·</span>
-            <span>
-              Actif : {selectedBoutiqueId === 'all' ? 'Toutes' : currentBoutique?.name}
-            </span>
-          </div>
-        </div>
-      </footer>
+        </footer>
+      </div>
 
       <PrivacyPolicyModal
         isOpen={legalModalTab !== null}

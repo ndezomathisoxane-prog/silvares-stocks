@@ -48,9 +48,12 @@ import {
   removeUserFromDemoDirectory,
   syncUserInDemoDirectory,
 } from '../services/authService';
+import {
+  ensureProductsHaveReferences,
+  generateNextProductReference,
+} from '../utils/productReference';
 
 export type MainTab =
-  | 'menu'
   | 'pos'
   | 'stock'
   | 'purchases'
@@ -70,7 +73,7 @@ export type AdminSubTab =
 
 export const isTabAllowedForRole = (tab: MainTab, role: UserRole): boolean => {
   if (role === 'VENDEUR') {
-    return tab === 'menu' || tab === 'pos' || tab === 'expenses';
+    return tab === 'pos' || tab === 'expenses';
   }
   return true;
 };
@@ -282,7 +285,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const subscription = useSubscription();
 
   // Navigation & session
-  const [activeTab, setActiveTabState] = useState<MainTab>('menu');
+  const [activeTab, setActiveTabState] = useState<MainTab>('pos');
   const [adminSubTab, setAdminSubTab] = useState<AdminSubTab>('profile');
 
   const [organization, setOrganization] = useState<Organization>(() => {
@@ -344,7 +347,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const [products, setProducts] = useState<Product[]>(() => {
     const saved = localStorage.getItem(`${STORAGE_KEY_PREFIX}products`);
-    return saved ? JSON.parse(saved) : INITIAL_PRODUCTS;
+    if (!saved) {
+      return ensureProductsHaveReferences(INITIAL_PRODUCTS).products;
+    }
+    try {
+      const parsed = JSON.parse(saved) as Product[];
+      return ensureProductsHaveReferences(parsed).products;
+    } catch {
+      return ensureProductsHaveReferences(INITIAL_PRODUCTS).products;
+    }
   });
 
   const [sales, setSales] = useState<Sale[]>(() => {
@@ -503,7 +514,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const setActiveTab = (tab: MainTab) => {
     if (!isTabAllowedForRole(tab, currentUser.role)) {
-      setActiveTabState('menu');
+      setActiveTabState('pos');
       return;
     }
     setActiveTabState(tab);
@@ -511,7 +522,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   useEffect(() => {
     if (!isTabAllowedForRole(activeTab, currentUser.role)) {
-      setActiveTabState('menu');
+      setActiveTabState('pos');
     }
   }, [currentUser.role, activeTab]);
 
@@ -653,7 +664,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       setCurrentUserId(adminUser.id);
       clearOperationalDemoData(false);
       setIsAuthenticated(true);
-      setActiveTabState('menu');
+      setActiveTabState('pos');
       return;
     }
 
@@ -756,7 +767,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
     setCurrentUserId(targetUser.id);
     setIsAuthenticated(true);
-    setActiveTabState('menu');
+    setActiveTabState('pos');
   }, [auth.isAuthenticated, auth.user, auth.organisation, auth.lastRegistration]);
 
   // Organization operations
@@ -856,7 +867,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       setSelectedBoutiqueId(user.role === 'DIRECTRICE' || user.role === 'COMPTABLE' ? 'all' : boutiques[0].id);
     }
     setIsAuthenticated(true);
-    setActiveTabState('menu');
+    setActiveTabState('pos');
   };
 
   const loginWithEmail = (email: string, password: string): { ok: boolean; error?: string } => {
@@ -1122,8 +1133,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     if (!subscription.consumeOperation('PRODUCT_CREATE')) {
       return null;
     }
+    const resolvedReference =
+      data.reference?.trim() || generateNextProductReference(products);
     const newProduct: Product = {
       ...data,
+      reference: resolvedReference,
       id: `p-${Date.now()}`,
     };
     setProducts((prev) => [newProduct, ...prev]);
@@ -1137,6 +1151,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           id: `mov-init-${Date.now()}-${idx}`,
           productId: newProduct.id,
           productName: newProduct.name,
+          productReference: newProduct.reference,
           sku: newProduct.sku,
           boutiqueId: s.boutiqueId,
           boutiqueName: bName,
@@ -1147,7 +1162,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           newStock: s.quantity,
           unitCost: newProduct.purchasePrice,
           date: nowIso,
-          reference: `INIT-${newProduct.sku}`,
+          reference: `INIT-${newProduct.reference || newProduct.sku}`,
           reason: 'Stock initial à la création du produit',
           userName: currentUser.name,
         };
@@ -1237,6 +1252,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       id: `mov-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
       productId: data.productId,
       productName: prod.name,
+      productReference: prod.reference,
       sku: prod.sku,
       boutiqueId: data.boutiqueId,
       boutiqueName,
@@ -1335,6 +1351,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         id: `mov-brd-${Date.now()}-${idx}`,
         productId: prod.id,
         productName: prod.name,
+        productReference: prod.reference,
         sku: prod.sku,
         boutiqueId: data.boutiqueId,
         boutiqueName,
@@ -1430,6 +1447,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         changes.push({
           productId: p.id,
           productName: p.name,
+          productReference: p.reference,
           sku: p.sku,
           unit: p.unit,
           previousQuantity: theo,
@@ -1444,6 +1462,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           id: `mov-inv-${Date.now()}-${idx}`,
           productId: p.id,
           productName: p.name,
+          productReference: p.reference,
           sku: p.sku,
           boutiqueId: data.boutiqueId,
           boutiqueName,
@@ -1530,6 +1549,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           id: `mov-tr-out-${Date.now()}-${idx}`,
           productId: prod.id,
           productName: prod.name,
+          productReference: prod.reference,
           sku: prod.sku,
           boutiqueId: sourceId,
           boutiqueName: srcName,
@@ -1548,6 +1568,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           id: `mov-tr-in-${Date.now()}-${idx}`,
           productId: prod.id,
           productName: prod.name,
+          productReference: prod.reference,
           sku: prod.sku,
           boutiqueId: destId,
           boutiqueName: dstName,
@@ -1604,6 +1625,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         return {
           productId: i.productId,
           productName: p ? p.name : 'Produit',
+          productReference: p?.reference,
           quantity: i.quantity,
         };
       }),
@@ -1632,10 +1654,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       const after = Math.max(0, before - item.quantity);
       const isReturn = item.quantity < 0;
       const movType: StockMovementType = isReturn ? 'RETOUR_CLIENT' : 'VENTE';
+      const prod = products.find((p) => p.id === item.productId);
       saleMovements.push({
         id: `mov-${isReturn ? 'ret' : 'vte'}-${Date.now()}-${idx}`,
         productId: item.productId,
         productName: item.productName,
+        productReference: item.productReference || prod?.reference,
         sku: item.sku,
         boutiqueId: saleData.boutiqueId,
         boutiqueName,
@@ -1850,10 +1874,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const boutiqueName = boutiques.find((b) => b.id === sale.boutiqueId)?.name;
     const returnMovements: StockMovement[] = itemsToReturn.map(({ item, retQty }, idx) => {
       const before = getProductStockInBoutique(item.productId, sale.boutiqueId);
+      const prod = products.find((p) => p.id === item.productId);
       return {
         id: `mov-ret-${Date.now()}-${idx}`,
         productId: item.productId,
         productName: item.productName,
+        productReference: item.productReference || prod?.reference,
         sku: item.sku,
         boutiqueId: sale.boutiqueId,
         boutiqueName,
@@ -2119,10 +2145,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const boutiqueName = boutiques.find((b) => b.id === boutiqueId)?.name;
     const newMovements: StockMovement[] = items.map((item, idx) => {
       const before = getProductStockInBoutique(item.productId, boutiqueId);
+      const prod = products.find((p) => p.id === item.productId);
       return {
         id: `mov-ach-${Date.now()}-${idx}`,
         productId: item.productId,
         productName: item.productName,
+        productReference: item.productReference || prod?.reference,
         sku: item.sku,
         boutiqueId,
         boutiqueName,
@@ -2351,10 +2379,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         .filter((i) => i.quantity > 0)
         .map((item, idx) => {
           const before = getProductStockInBoutique(item.productId, order.boutiqueId);
+          const prod = products.find((p) => p.id === item.productId);
           return {
             id: `mov-annul-${Date.now()}-${idx}`,
             productId: item.productId,
             productName: item.productName,
+            productReference: item.productReference || prod?.reference,
             sku: item.sku,
             boutiqueId: order.boutiqueId,
             boutiqueName,
@@ -2433,7 +2463,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       },
     });
     setBoutiques(snap.boutiques as Boutique[]);
-    setProducts(snap.products as Product[]);
+    setProducts(ensureProductsHaveReferences(snap.products as Product[]).products);
     if (Array.isArray(snap.sales)) setSales(snap.sales as Sale[]);
     if (Array.isArray(snap.expenses)) setExpenses(snap.expenses as Expense[]);
     if (Array.isArray(snap.customers)) setCustomers(snap.customers as Customer[]);

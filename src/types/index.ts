@@ -56,6 +56,7 @@ export interface Organization {
 export interface HeldInvoiceItem {
   productId: string;
   productName: string;
+  productReference?: string;
   sku: string;
   unitPrice: number;
   quantity: number;
@@ -119,6 +120,7 @@ export interface ProductStock {
 
 export interface Product {
   id: string;
+  reference?: string; // Référence produit courte et unique (ex: REF-0001)
   sku: string;
   barcode: string;
   name: string;
@@ -161,6 +163,7 @@ export interface Customer {
 export interface SaleItem {
   productId: string;
   productName: string;
+  productReference?: string;
   sku: string;
   unitPrice: number;
   purchasePrice: number;
@@ -256,6 +259,7 @@ export interface StockMovement {
   id: string;
   productId: string;
   productName: string;
+  productReference?: string;
   sku?: string;
   boutiqueId: string;
   boutiqueName?: string;
@@ -274,6 +278,7 @@ export interface StockMovement {
 export interface InventoryItemChange {
   productId: string;
   productName: string;
+  productReference?: string;
   sku: string;
   unit: string;
   previousQuantity: number;
@@ -311,6 +316,7 @@ export interface TransferNote {
   items: {
     productId: string;
     productName: string;
+    productReference?: string;
     quantity: number;
   }[];
   notes?: string;
@@ -348,6 +354,7 @@ export type PurchasePaymentStatus = 'NON_PAYE' | 'PARTIEL' | 'PAYE';
 export interface PurchaseItem {
   productId: string;
   productName: string;
+  productReference?: string;
   sku: string;
   unit: string;
   quantity: number;
