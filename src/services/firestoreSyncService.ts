@@ -5,6 +5,7 @@ import {
   doc,
   getDoc,
   getDocs,
+  limit,
   onSnapshot,
   query,
   serverTimestamp,
@@ -335,7 +336,7 @@ export function subscribeToUserWorkspaces(
   onError?: (err: Error) => void
 ): () => void {
   const ownerId = sanitizeFirestoreId(uid, 'owner');
-  const q = query(collection(db, 'workspaces'), where('ownerId', '==', ownerId));
+  const q = query(collection(db, 'workspaces'), where('ownerId', '==', ownerId), limit(50));
   return onSnapshot(
     q,
     (snapshot) => {
@@ -362,7 +363,11 @@ export async function fetchWorkspaceSubcollectionCounts(
   const countFor = async (sub: string): Promise<number> => {
     const path = `workspaces/${safeWs}/${sub}`;
     try {
-      const q = query(collection(db, 'workspaces', safeWs, sub), where('ownerId', '==', ownerId));
+      const q = query(
+        collection(db, 'workspaces', safeWs, sub),
+        where('ownerId', '==', ownerId),
+        limit(500)
+      );
       const snap = await getDocs(q);
       return snap.size;
     } catch (error) {

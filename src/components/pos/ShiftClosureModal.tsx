@@ -44,7 +44,7 @@ export const ShiftClosureModal: React.FC<ShiftClosureModalProps> = ({ onClose })
   let totalWave = 0;
   let totalOrange = 0;
   let totalMomo = 0;
-  let totalCard = 0;
+  let totalSaspayMomo = 0;
   let totalCredit = 0;
 
   todaySales.forEach((sale) => {
@@ -53,12 +53,13 @@ export const ShiftClosureModal: React.FC<ShiftClosureModalProps> = ({ onClose })
       else if (p.method === 'WAVE') totalWave += p.amount;
       else if (p.method === 'ORANGE_MONEY') totalOrange += p.amount;
       else if (p.method === 'MTN_MOMO') totalMomo += p.amount;
-      else if (p.method === 'CARTE_BANCAIRE') totalCard += p.amount;
+      else if (p.method === 'SASPAY_MOMO') totalSaspayMomo += p.amount;
       else if (p.method === 'CREDIT_CLIENT') totalCredit += p.amount;
     });
   });
 
-  const totalSalesAmount = totalCash + totalWave + totalOrange + totalMomo + totalCard + totalCredit;
+  const totalSalesAmount =
+    totalCash + totalWave + totalOrange + totalMomo + totalSaspayMomo + totalCredit;
 
   const { cashExpenses: totalCashExpenses, cashExpenseItems } =
     getCashRegisterSummary(selectedBoutiqueId);
@@ -121,7 +122,7 @@ export const ShiftClosureModal: React.FC<ShiftClosureModalProps> = ({ onClose })
       totalWave,
       totalOrange,
       totalMomo,
-      totalCard,
+      totalSaspayMomo,
       totalCredit,
       totalCashExpenses,
       notes,
@@ -225,7 +226,7 @@ export const ShiftClosureModal: React.FC<ShiftClosureModalProps> = ({ onClose })
             </div>
 
             {/* Sales breakdown recap */}
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+            <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
               <div className="p-3 bg-slate-800/60 rounded-lg border border-slate-700/60">
                 <span className="text-[11px] text-slate-400">Ventes Espèces</span>
                 <div className="text-sm font-bold font-mono text-emerald-400 tabular-nums">
@@ -233,21 +234,15 @@ export const ShiftClosureModal: React.FC<ShiftClosureModalProps> = ({ onClose })
                 </div>
               </div>
               <div className="p-3 bg-slate-800/60 rounded-lg border border-slate-700/60">
-                <span className="text-[11px] text-slate-400">Mobile Wave</span>
-                <div className="text-sm font-bold font-mono text-cyan-400 tabular-nums">
-                  {formatMoney(totalWave)}
-                </div>
-              </div>
-              <div className="p-3 bg-slate-800/60 rounded-lg border border-slate-700/60">
-                <span className="text-[11px] text-slate-400">Orange Money / MoMo</span>
+                <span className="text-[11px] text-slate-400">SasPay Mobile Money</span>
                 <div className="text-sm font-bold font-mono text-orange-400 tabular-nums">
-                  {formatMoney(totalOrange + totalMomo)}
+                  {formatMoney(totalSaspayMomo + totalWave + totalOrange + totalMomo)}
                 </div>
               </div>
               <div className="p-3 bg-slate-800/60 rounded-lg border border-slate-700/60">
-                <span className="text-[11px] text-slate-400">CB & Crédits</span>
-                <div className="text-sm font-bold font-mono text-purple-400 tabular-nums">
-                  {formatMoney(totalCard + totalCredit)}
+                <span className="text-[11px] text-slate-400">Crédits Clients</span>
+                <div className="text-sm font-bold font-mono text-slate-200 tabular-nums">
+                  {formatMoney(totalCredit)}
                 </div>
               </div>
             </div>

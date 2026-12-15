@@ -1,29 +1,49 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertCircle,
   Check,
   CheckCircle2,
-  CreditCard,
   ExternalLink,
-  Lock,
+  KeyRound,
   Radio,
   RefreshCw,
+  RotateCcw,
   ShieldCheck,
+  Smartphone,
   Sparkles,
   X,
 } from 'lucide-react';
-import { PaymentProvider, useSubscription } from '../../context/SubscriptionContext';
+import { useSubscription } from '../../context/SubscriptionContext';
 import { useAuth } from '../../context/AuthContext';
-
-const PROVIDERS: { id: PaymentProvider; label: string; hint: string }[] = [
-  { id: 'saspay', label: 'SasPay (Détection automatique & Lien officiel)', hint: 'Mobile Money & Carte bancaire' },
-  { id: 'fedapay', label: 'FedaPay (Passerelle API)', hint: 'MTN, Orange, Moov, Visa' },
-  { id: 'notchpay', label: 'NotchPay (Cameroun / CEMAC)', hint: 'Orange Money, MTN MoMo, Carte' },
-  { id: 'paystack', label: 'Paystack', hint: 'Carte bancaire & Mobile Money' },
-  { id: 'stripe', label: 'Stripe', hint: 'Carte bancaire internationale' },
-];
+import {
+  confirmSaspayOtp,
+  fetchSaspayConfig,
+  generateIdempotencyKey,
+  retrySaspayPayment,
+  SaspayConfigResponse,
+} from '../../services/saspayService';
 
 const FALLBACK_SASPAY_URL = 'https://link.saspay.me/tgca56tziak';
+
+const DEFAULT_COUNTRIES = [
+  { code: 'CM', name: 'Cameroun', currency: 'XAF' },
+  { code: 'SN', name: 'Sénégal', currency: 'XOF' },
+  { code: 'CI', name: "Côte d'Ivoire", currency: 'XOF' },
+  { code: 'BJ', name: 'Bénin', currency: 'XOF' },
+  { code: 'TG', name: 'Togo', currency: 'XOF' },
+];
+
+const DEFAULT_NETWORKS = [
+  { code: 'mtn_cm', name: 'MTN Mobile Money (Cameroun)', country: 'CM', currency: 'XAF', otpRequired: false },
+  { code: 'orange_cm', name: 'Orange Money (Cameroun)', country: 'CM', currency: 'XAF', otpRequired: false },
+  { code: 'wave_sn', name: 'Wave (Sénégal)', country: 'SN', currency: 'XOF', otpRequired: false },
+  { code: 'orange_sn', name: 'Orange Money (Sénégal)', country: 'SN', currency: 'XOF', otpRequired: true },
+  { code: 'orange_ci', name: "Orange Money (Côte d'Ivoire)", country: 'CI', currency: 'XOF', otpRequired: true },
+  { code: 'mtn_ci', name: "MTN MoMo (Côte d'Ivoire)", country: 'CI', currency: 'XOF', otpRequired: false },
+  { code: 'wave_ci', name: "Wave (Côte d'Ivoire)", country: 'CI', currency: 'XOF', otpRequired: false },
+  { code: 'mtn_bj', name: 'MTN MoMo (Bénin)', country: 'BJ', currency: 'XOF', otpRequired: false },
+  { code: 'tmoney_tg', name: 'Mixx by Yas / TMoney (Togo)', country: 'TG', currency: 'XOF', otpRequired: false },
+];
 
 function isSafeHttpsUrl(url?: string | null): url is string {
   if (!url) return false;
@@ -38,7 +58,7 @@ function isSafeHttpsUrl(url?: string | null): url is string {
 export const SubscriptionCheckoutForm: React.FC<{
   onActivated?: () => void;
 }> = ({ onActivated }) => {
-  const { user } = useAuth();
+  const { user, token } = useAuth();
   const {
     status,
     pendingCheckout,
@@ -51,19 +71,39 @@ export const SubscriptionCheckoutForm: React.FC<{
     clearAutoActivatedNotice,
   } = useSubscription();
 
-  const [provider, setProvider] = useState<PaymentProvider>(status.defaultProvider || 'saspay');
+  const [saspayConfig, setSaspayConfig] = useState<SaspayConfigResponse | null>(null);
+  const [country, setCountry] = useState('CM');
+  const [network, setNetwork] = useState('mtn_cm');
   const [email, setEmail] = useState(user?.email || '');
   const [phone, setPhone] = useState(user?.telephone || '');
+  const [prepaymentOtp, setPrepaymentOtp] = useState('');
+  const [postPushOtp, setPostPushOtp] = useState('');
   const [externalRef, setExternalRef] = useState('');
   const [showManualRef, setShowManualRef] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isVerifying, setIsVerifying] = useState(false);
+  const [isRetrying, setIsRetrying] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
   useEffect(() => {
-    setProvider(status.defaultProvider || 'saspay');
-  }, [status.defaultProvider]);
+    if (!token) return;
+    let active = true;
+    void fetchSaspayConfig(token).then((cfg) => {
+      if (!active || !cfg) return;
+      setSaspayConfig(cfg);
+      if (cfg.networks.length > 0) {
+        const firstForCountry = cfg.networks.find((n) => n.country === country) || cfg.networks[0];
+        if (firstForCountry) {
+          setCountry(firstForCountry.country);
+          setNetwork(firstForCountry.code);
+        }
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, [token]);
 
   useEffect(() => {
     if (user?.email && !email) setEmail(user.email);
@@ -76,36 +116,59 @@ export const SubscriptionCheckoutForm: React.FC<{
     }
   }, [status.plan, autoActivatedNotice]);
 
+  const countries = saspayConfig?.countries?.length ? saspayConfig.countries : DEFAULT_COUNTRIES;
+  const allNetworks = saspayConfig?.networks?.length ? saspayConfig.networks : DEFAULT_NETWORKS;
+  const countryNetworks = useMemo(() => {
+    const filtered = allNetworks.filter((n) => n.country === country);
+    return filtered.length > 0 ? filtered : allNetworks;
+  }, [allNetworks, country]);
+
+  const selectedNetworkObj = useMemo(
+    () => countryNetworks.find((n) => n.code === network) || countryNetworks[0],
+    [countryNetworks, network]
+  );
+
+  useEffect(() => {
+    if (countryNetworks.length > 0 && !countryNetworks.some((n) => n.code === network)) {
+      setNetwork(countryNetworks[0].code);
+    }
+  }, [countryNetworks, network]);
+
   const directSaspayUrl = isSafeHttpsUrl(status.paymentLinkUrl)
     ? status.paymentLinkUrl
     : FALLBACK_SASPAY_URL;
 
   const activeCheckoutUrl = isSafeHttpsUrl(pendingCheckout?.checkoutUrl)
     ? pendingCheckout.checkoutUrl
-    : pendingCheckout?.provider === 'saspay'
+    : pendingCheckout?.mode === 'link'
     ? directSaspayUrl
     : null;
 
-  const handleInitiateCheckout = async (e: React.FormEvent) => {
+  const handleInitiateSoftpay = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
     setNotice(null);
     clearAutoActivatedNotice();
     setIsSubmitting(true);
     try {
+      const idempotencyKey = generateIdempotencyKey();
       const res = await startAnnualCheckout({
-        provider,
+        provider: 'saspay',
         email: email.trim(),
         phone: phone.trim(),
         customerName: user?.nom || 'Administrateur',
+        country,
+        network: selectedNetworkObj?.code || network,
+        otp: selectedNetworkObj?.otpRequired && prepaymentOtp.trim() ? prepaymentOtp.trim() : undefined,
+        idempotencyKey,
       });
       if (!res.ok || !res.reference) {
-        setError(res.error || 'Impossible de préparer le paiement.');
+        setError(res.error || 'Impossible de préparer le paiement SasPay Mobile Money.');
         return;
       }
       setNotice(
         res.message ||
-          'Session de paiement prête. Ouvrez SasPay pour régler 25 000 FCFA : la détection est automatique.'
+          'Paiement SasPay Mobile Money initialisé. La détection automatique vérifie le statut SUCCESS.'
       );
     } finally {
       setIsSubmitting(false);
@@ -119,7 +182,47 @@ export const SubscriptionCheckoutForm: React.FC<{
         email: email.trim(),
         phone: phone.trim(),
         customerName: user?.nom || 'Administrateur',
+        country,
       });
+    }
+  };
+
+  const handleConfirmPostPushOtp = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!token || !pendingCheckout?.gatewayTxId || !postPushOtp.trim()) return;
+    setError(null);
+    setIsVerifying(true);
+    try {
+      const res = await confirmSaspayOtp(token, pendingCheckout.gatewayTxId, postPushOtp.trim());
+      if (!res.ok) {
+        setError(res.error || 'Code OTP invalide.');
+        return;
+      }
+      setPostPushOtp('');
+      setNotice(res.message || 'Code OTP envoyé. Vérification du statut en cours...');
+      await checkPaymentStatus(pendingCheckout.reference, pendingCheckout.gatewayTxId);
+    } finally {
+      setIsVerifying(false);
+    }
+  };
+
+  const handleRetrySoftpay = async () => {
+    if (!token || !pendingCheckout?.gatewayTxId) return;
+    setError(null);
+    setIsRetrying(true);
+    try {
+      const res = await retrySaspayPayment(
+        token,
+        pendingCheckout.gatewayTxId,
+        pendingCheckout.idempotencyKey
+      );
+      if (!res.ok) {
+        setError(res.error || 'Impossible de relancer le paiement SasPay.');
+        return;
+      }
+      setNotice('Demande Mobile Money relancée avec la même clé d’idempotence.');
+    } finally {
+      setIsRetrying(false);
     }
   };
 
@@ -128,13 +231,13 @@ export const SubscriptionCheckoutForm: React.FC<{
     setError(null);
     setIsVerifying(true);
     try {
-      const res = await checkPaymentStatus(pendingCheckout.reference);
+      const res = await checkPaymentStatus(pendingCheckout.reference, pendingCheckout.gatewayTxId);
       if (res.paid && res.activated) {
-        setNotice('Paiement SasPay détecté ! Abonnement Annuel Pro activé automatiquement.');
+        setNotice('Paiement SasPay Mobile Money confirmé (SUCCESS) ! Abonnement activé.');
         onActivated?.();
       } else {
         setNotice(
-          'Paiement SasPay pas encore reçu par le serveur. La détection automatique continue toutes les 4 secondes.'
+          'Paiement en attente (PENDING). Dès réception du statut SUCCESS, l’abonnement sera activé automatiquement.'
         );
       }
     } finally {
@@ -145,11 +248,9 @@ export const SubscriptionCheckoutForm: React.FC<{
   const handleVerifyPayment = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!pendingCheckout) return;
-    const isLinkWithoutGateway =
-      pendingCheckout.provider === 'saspay' && !status.gatewayConfigured;
-    if (isLinkWithoutGateway && externalRef.trim().length < 6) {
+    if (!status.gatewayConfigured && externalRef.trim().length < 6) {
       setError(
-        'Veuillez saisir la référence de transaction reçue après votre paiement SasPay (min. 6 caractères).'
+        'Veuillez saisir l’identifiant de transaction SasPay reçu après votre paiement Mobile Money (min. 6 caractères).'
       );
       return;
     }
@@ -159,15 +260,15 @@ export const SubscriptionCheckoutForm: React.FC<{
     try {
       const res = await verifyAnnualPayment(
         pendingCheckout.reference,
-        pendingCheckout.provider === 'saspay' ? externalRef.trim() || undefined : undefined
+        externalRef.trim() || undefined
       );
       if (!res.ok) {
-        setError(res.error || 'Le paiement n’est pas encore confirmé.');
+        setError(res.error || 'Le paiement n’est pas encore au statut SUCCESS.');
         return;
       }
       setExternalRef('');
       setShowManualRef(false);
-      setNotice('Abonnement Annuel Pro activé pour 12 mois. Opérations illimitées débloquées !');
+      setNotice('Abonnement Annuel Pro activé pour 12 mois via SasPay Mobile Money !');
       onActivated?.();
     } finally {
       setIsVerifying(false);
@@ -180,10 +281,10 @@ export const SubscriptionCheckoutForm: React.FC<{
         <div>
           <div className="text-xs font-bold text-white flex items-center gap-1.5">
             <Sparkles className="w-4 h-4 text-emerald-400" />
-            <span>Offre Annuelle Pro · Opérations illimitées</span>
+            <span>Offre Annuelle Pro · SasPay Mobile Money</span>
           </div>
           <p className="text-[11px] text-slate-400 mt-0.5">
-            Après les 50 opérations gratuites : ventes, stocks, achats et dépenses illimités pendant 1 an.
+            Opérations illimitées pendant 1 an. Règlement exclusif par Mobile Money via SasPay.
           </p>
         </div>
         <div className="text-right shrink-0">
@@ -193,19 +294,6 @@ export const SubscriptionCheckoutForm: React.FC<{
           <div className="text-[11px] text-slate-400">par an (facturation annuelle)</div>
         </div>
       </div>
-
-      {provider !== 'saspay' && !status.gatewayConfigured && (
-        <div className="p-3 rounded-lg bg-amber-950/30 border border-amber-500/30 text-[11px] text-amber-200 flex items-start gap-2">
-          <Lock className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
-          <div>
-            <span className="font-semibold">Passerelle API en mode aperçu :</span> pour cette passerelle, ajoutez{' '}
-            <code className="px-1 py-0.5 rounded bg-slate-900 font-mono text-amber-300">
-              PAYMENT_SECRET_KEY
-            </code>{' '}
-            dans Settings &rarr; Secrets, ou utilisez directement <span className="font-semibold">SasPay</span> ci-dessous.
-          </div>
-        </div>
-      )}
 
       {error && (
         <div className="p-3 rounded-lg bg-rose-950/40 border border-rose-500/40 text-xs text-rose-300 flex items-center gap-2">
@@ -222,88 +310,121 @@ export const SubscriptionCheckoutForm: React.FC<{
       )}
 
       {!pendingCheckout ? (
-        <form onSubmit={handleInitiateCheckout} className="space-y-3">
-          <div>
-            <label className="block text-xs font-semibold text-slate-300 mb-1">
-              Moyen de paiement
-            </label>
-            <select
-              value={provider}
-              onChange={(e) => setProvider(e.target.value as PaymentProvider)}
-              className="w-full px-3 py-2 bg-slate-950 border border-slate-700 rounded-lg text-xs text-white focus:outline-none focus:border-emerald-500"
-            >
-              {PROVIDERS.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.label} — {p.hint}
-                </option>
-              ))}
-            </select>
-          </div>
-
-          {provider === 'saspay' && (
-            <div className="p-3 rounded-lg bg-slate-950 border border-white/15 flex flex-wrap items-center justify-between gap-2 text-xs">
-              <div className="text-white min-w-0">
-                <div className="font-semibold flex items-center gap-1.5">
-                  <span>Lien de paiement SasPay officiel</span>
-                </div>
-                <div className="text-[11px] text-slate-400 font-mono truncate max-w-[260px] sm:max-w-xs">
-                  {directSaspayUrl}
-                </div>
+        <form onSubmit={handleInitiateSoftpay} className="space-y-3">
+          <div className="p-3 rounded-lg bg-slate-950 border border-white/15 flex flex-wrap items-center justify-between gap-2 text-xs">
+            <div className="text-white min-w-0">
+              <div className="font-semibold flex items-center gap-1.5">
+                <Smartphone className="w-3.5 h-3.5 text-emerald-400" />
+                <span>Lien officiel SasPay Mobile Money</span>
               </div>
-              <a
-                href={directSaspayUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                onClick={handleDirectSaspayLinkClick}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white hover:bg-slate-200 text-slate-950 font-bold text-[11px] transition-colors shrink-0"
-              >
-                <ExternalLink className="w-3.5 h-3.5" />
-                <span>Ouvrir et payer</span>
-              </a>
+              <div className="text-[11px] text-slate-400 font-mono truncate max-w-[260px] sm:max-w-xs">
+                {directSaspayUrl}
+              </div>
             </div>
-          )}
+            <a
+              href={directSaspayUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              onClick={handleDirectSaspayLinkClick}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white hover:bg-slate-200 text-slate-950 font-bold text-[11px] transition-colors shrink-0"
+            >
+              <ExternalLink className="w-3.5 h-3.5" />
+              <span>Ouvrir et payer</span>
+            </a>
+          </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
               <label className="block text-xs font-semibold text-slate-300 mb-1">
-                E-mail de facturation {provider !== 'saspay' ? '*' : '(optionnel)'}
+                Pays Mobile Money
               </label>
-              <input
-                type="email"
-                required={provider !== 'saspay'}
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                placeholder="direction@entreprise.cm"
+              <select
+                value={country}
+                onChange={(e) => setCountry(e.target.value)}
                 className="w-full px-3 py-2 bg-slate-950 border border-slate-700 rounded-lg text-xs text-white focus:outline-none focus:border-emerald-500"
-              />
+              >
+                {countries.map((c) => (
+                  <option key={c.code} value={c.code}>
+                    {c.name} ({c.currency})
+                  </option>
+                ))}
+              </select>
             </div>
 
             <div>
               <label className="block text-xs font-semibold text-slate-300 mb-1">
-                Téléphone Mobile Money
+                Opérateur Mobile Money SasPay
+              </label>
+              <select
+                value={selectedNetworkObj?.code || network}
+                onChange={(e) => setNetwork(e.target.value)}
+                className="w-full px-3 py-2 bg-slate-950 border border-slate-700 rounded-lg text-xs text-white focus:outline-none focus:border-emerald-500"
+              >
+                {countryNetworks.map((n) => (
+                  <option key={n.code} value={n.code}>
+                    {n.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label className="block text-xs font-semibold text-slate-300 mb-1">
+                Téléphone Mobile Money *
               </label>
               <input
                 type="tel"
+                required={status.gatewayConfigured}
                 value={phone}
                 onChange={(e) => setPhone(e.target.value)}
                 placeholder="+237 6XX XX XX XX"
                 className="w-full px-3 py-2 bg-slate-950 border border-slate-700 rounded-lg text-xs font-mono text-white focus:outline-none focus:border-emerald-500"
               />
             </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-slate-300 mb-1">
+                E-mail de reçu
+              </label>
+              <input
+                type="email"
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                placeholder="direction@entreprise.cm"
+                className="w-full px-3 py-2 bg-slate-950 border border-slate-700 rounded-lg text-xs text-white focus:outline-none focus:border-emerald-500"
+              />
+            </div>
           </div>
+
+          {selectedNetworkObj?.otpRequired && (
+            <div>
+              <label className="block text-xs font-semibold text-slate-300 mb-1">
+                Code OTP pré-paiement (requis par {selectedNetworkObj.name})
+              </label>
+              <input
+                type="text"
+                value={prepaymentOtp}
+                onChange={(e) => setPrepaymentOtp(e.target.value)}
+                placeholder="Code OTP généré via votre menu Mobile Money"
+                className="w-full px-3 py-2 bg-slate-950 border border-slate-700 rounded-lg text-xs font-mono text-white focus:outline-none focus:border-emerald-500"
+              />
+            </div>
+          )}
 
           <button
             type="submit"
             disabled={isSubmitting}
             className="w-full py-2.5 px-4 bg-emerald-500 hover:bg-emerald-400 disabled:opacity-60 text-slate-950 font-bold text-xs rounded-lg transition-colors flex items-center justify-center gap-2"
           >
-            <CreditCard className="w-4 h-4" />
+            <Smartphone className="w-4 h-4" />
             <span>
               {isSubmitting
-                ? 'Préparation du suivi SasPay...'
-                : provider === 'saspay'
-                ? `Activer le suivi et payer ${status.annualPrice.toLocaleString('fr-FR')} ${status.currency} / an`
-                : `Souscrire — ${status.annualPrice.toLocaleString('fr-FR')} ${status.currency} / an`}
+                ? 'Initialisation SasPay Mobile Money...'
+                : status.gatewayConfigured
+                ? `Payer ${status.annualPrice.toLocaleString('fr-FR')} ${status.currency} par Mobile Money`
+                : `Activer le suivi SasPay — ${status.annualPrice.toLocaleString('fr-FR')} ${status.currency} / an`}
             </span>
           </button>
         </form>
@@ -314,17 +435,18 @@ export const SubscriptionCheckoutForm: React.FC<{
             <span className="font-mono font-bold text-white">{pendingCheckout.reference}</span>
           </div>
 
-          {/* Automatic detection live indicator */}
           <div className="p-3 rounded-lg bg-emerald-950/40 border border-emerald-500/35 flex items-start gap-2.5 text-xs">
             <Radio className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
             <div className="space-y-1 text-white">
               <div className="font-semibold">
-                Détection automatique du paiement SasPay active
+                Vérification SasPay Mobile Money active (statut SUCCESS requis)
               </div>
               <p className="text-[11px] text-slate-300 leading-relaxed">
-                {status.gatewayConfigured || status.webhookConfigured
-                  ? 'Effectuez le règlement de 25 000 FCFA sur SasPay : dès confirmation, votre abonnement Annuel Pro sera activé automatiquement sans action supplémentaire.'
-                  : 'Ouvrez SasPay pour payer 25 000 FCFA. Pour une détection 100 % automatique côté serveur, configurez PAYMENT_SECRET_KEY ou SASPAY_WEBHOOK_SECRET dans Settings -> Secrets (sinon utilisez la saisie de référence ci-dessous).'}
+                {pendingCheckout.checkoutUrl
+                  ? 'Cliquez sur le bouton ci-dessous pour finaliser le paiement sur la page SasPay Mobile Money. Votre abonnement sera activé automatiquement après confirmation.'
+                  : status.gatewayConfigured || status.webhookConfigured
+                  ? 'Confirmez la demande Mobile Money sur votre téléphone : dès réception du statut SUCCESS, votre abonnement Annuel Pro sera activé.'
+                  : 'Réglez 25 000 FCFA sur SasPay Mobile Money puis saisissez votre ID de transaction ou patientez si le webhook est actif.'}
               </p>
             </div>
           </div>
@@ -337,11 +459,37 @@ export const SubscriptionCheckoutForm: React.FC<{
               className="w-full py-2.5 px-4 bg-white hover:bg-slate-200 text-slate-950 font-bold text-xs rounded-lg transition-colors flex items-center justify-center gap-2"
             >
               <ExternalLink className="w-4 h-4" />
-              <span>Payer 25 000 FCFA sur SasPay</span>
+              <span>Continuer sur SasPay Mobile Money</span>
             </a>
           )}
 
-          <div className="flex items-center gap-2">
+          {pendingCheckout.requiresOtpConfirmation && pendingCheckout.gatewayTxId && (
+            <form onSubmit={handleConfirmPostPushOtp} className="space-y-2 pt-1">
+              <label className="text-[11px] font-semibold text-slate-300 flex items-center gap-1.5">
+                <KeyRound className="w-3.5 h-3.5 text-emerald-400" />
+                <span>Confirmer le code OTP reçu après la demande Mobile Money :</span>
+              </label>
+              <div className="flex gap-2">
+                <input
+                  type="text"
+                  required
+                  value={postPushOtp}
+                  onChange={(e) => setPostPushOtp(e.target.value)}
+                  placeholder="Code OTP"
+                  className="flex-1 px-3 py-2 bg-slate-900 border border-slate-700 rounded-lg text-xs font-mono text-white focus:outline-none focus:border-emerald-500"
+                />
+                <button
+                  type="submit"
+                  disabled={isVerifying}
+                  className="px-3.5 py-2 bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-bold rounded-lg transition-colors shrink-0"
+                >
+                  Confirmer OTP
+                </button>
+              </div>
+            </form>
+          )}
+
+          <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
               onClick={handleManualCheckNow}
@@ -353,10 +501,24 @@ export const SubscriptionCheckoutForm: React.FC<{
               />
               <span>
                 {isVerifying || isAutoDetecting
-                  ? 'Détection en cours...'
-                  : 'Vérifier automatiquement maintenant'}
+                  ? 'Vérification SasPay...'
+                  : 'Vérifier le paiement'}
               </span>
             </button>
+
+            {pendingCheckout.mode === 'softpay' && pendingCheckout.gatewayTxId && (
+              <button
+                type="button"
+                onClick={handleRetrySoftpay}
+                disabled={isRetrying}
+                className="px-3 py-2.5 bg-slate-800 hover:bg-slate-700 text-white text-xs font-medium rounded-lg flex items-center gap-1.5"
+                title="Relancer la même transaction avec la clé d'idempotence"
+              >
+                <RotateCcw className={`w-3.5 h-3.5 ${isRetrying ? 'animate-spin' : ''}`} />
+                <span>Relancer</span>
+              </button>
+            )}
+
             <button
               type="button"
               onClick={() => {
@@ -370,51 +532,49 @@ export const SubscriptionCheckoutForm: React.FC<{
             </button>
           </div>
 
-          {/* Secondary manual reference fallback */}
-          {pendingCheckout.provider === 'saspay' && (
-            <div className="pt-2 border-t border-slate-800/80">
-              {!showManualRef && status.gatewayConfigured ? (
-                <button
-                  type="button"
-                  onClick={() => setShowManualRef(true)}
-                  className="text-[11px] text-slate-400 hover:text-white underline underline-offset-2"
-                >
-                  Déjà payé ? Vérifier avec l’ID de transaction SasPay
-                </button>
-              ) : (
-                <form onSubmit={handleVerifyPayment} className="space-y-2 pt-1">
-                  <label className="block text-[11px] font-semibold text-slate-300">
-                    Validation par référence de transaction SasPay{' '}
-                    {status.gatewayConfigured ? '(optionnel)' : '*'}
-                  </label>
-                  <div className="flex gap-2">
-                    <input
-                      type="text"
-                      required={!status.gatewayConfigured}
-                      value={externalRef}
-                      onChange={(e) => setExternalRef(e.target.value)}
-                      placeholder="Ex: SP-20261207-8891"
-                      className="flex-1 px-3 py-2 bg-slate-900 border border-slate-700 rounded-lg text-xs font-mono text-white placeholder-slate-500 focus:outline-none focus:border-emerald-500"
-                    />
-                    <button
-                      type="submit"
-                      disabled={isVerifying}
-                      className="px-3.5 py-2 bg-slate-800 hover:bg-slate-700 border border-slate-600 text-white text-xs font-semibold rounded-lg transition-colors shrink-0"
-                    >
-                      Valider
-                    </button>
-                  </div>
-                </form>
-              )}
-            </div>
-          )}
+          <div className="pt-2 border-t border-slate-800/80">
+            {!showManualRef && status.gatewayConfigured ? (
+              <button
+                type="button"
+                onClick={() => setShowManualRef(true)}
+                className="text-[11px] text-slate-400 hover:text-white underline underline-offset-2"
+              >
+                Déjà payé ? Vérifier avec l’ID de transaction SasPay
+              </button>
+            ) : (
+              <form onSubmit={handleVerifyPayment} className="space-y-2 pt-1">
+                <label className="block text-[11px] font-semibold text-slate-300">
+                  Validation par ID de transaction SasPay{' '}
+                  {status.gatewayConfigured ? '(optionnel)' : '*'}
+                </label>
+                <div className="flex gap-2">
+                  <input
+                    type="text"
+                    required={!status.gatewayConfigured}
+                    value={externalRef}
+                    onChange={(e) => setExternalRef(e.target.value)}
+                    placeholder="Ex: pay_... ou SP-..."
+                    className="flex-1 px-3 py-2 bg-slate-900 border border-slate-700 rounded-lg text-xs font-mono text-white placeholder-slate-500 focus:outline-none focus:border-emerald-500"
+                  />
+                  <button
+                    type="submit"
+                    disabled={isVerifying}
+                    className="px-3.5 py-2 bg-slate-800 hover:bg-slate-700 border border-slate-600 text-white text-xs font-semibold rounded-lg transition-colors shrink-0"
+                  >
+                    Valider
+                  </button>
+                </div>
+              </form>
+            )}
+          </div>
         </div>
       )}
 
       <div className="flex items-center gap-2 text-[11px] text-slate-500">
         <ShieldCheck className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
         <span>
-          Détection &amp; validation serveur · Montant fixe {status.annualPrice.toLocaleString('fr-FR')} {status.currency}/an
+          SasPay Mobile Money uniquement · Validation serveur stricte sur statut SUCCESS ·{' '}
+          {status.annualPrice.toLocaleString('fr-FR')} {status.currency}/an
         </span>
       </div>
     </div>
@@ -446,7 +606,7 @@ export const SubscriptionModal: React.FC = () => {
         <div className="p-5 border-b border-slate-800 flex items-start justify-between gap-3">
           <div>
             <div className="text-[11px] font-semibold uppercase tracking-wider text-emerald-400">
-              Gestion de l’abonnement
+              Abonnement · SasPay Mobile Money
             </div>
             <h2 id="subscription-modal-title" className="text-base font-extrabold text-white mt-0.5">
               {isPro
@@ -511,7 +671,7 @@ export const SubscriptionModal: React.FC = () => {
                 <p className="text-[11px] text-slate-400">
                   {status.remainingFree > 0
                     ? `Il vous reste ${status.remainingFree} opération(s) gratuite(s) avant l’activation annuelle requise.`
-                    : 'Quota gratuit épuisé. Activez l’abonnement annuel de 25 000 FCFA/an pour débloquer immédiatement toutes les opérations.'}
+                    : 'Quota gratuit épuisé. Activez l’abonnement annuel de 25 000 FCFA/an par SasPay Mobile Money.'}
                 </p>
               </>
             ) : (

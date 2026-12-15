@@ -1,9 +1,9 @@
 import React from 'react';
 import {
   CheckCircle2,
-  CreditCard,
   RefreshCw,
   ShieldCheck,
+  Smartphone,
   Sparkles,
   Zap,
 } from 'lucide-react';
@@ -24,11 +24,11 @@ export const SubscriptionPanel: React.FC = () => {
           <div className="flex items-start justify-between gap-3 pb-4 border-b border-slate-800">
             <div>
               <h2 className="text-sm font-bold text-white flex items-center gap-2">
-                <CreditCard className="w-4 h-4 text-emerald-400" />
+                <Smartphone className="w-4 h-4 text-emerald-400" />
                 <span>Statut de votre Abonnement</span>
               </h2>
               <p className="text-xs text-slate-400 mt-0.5">
-                50 premières opérations gratuites, puis 25 000 FCFA/an en illimité.
+                50 premières opérations gratuites, puis 25 000 FCFA/an par SasPay Mobile Money.
               </p>
             </div>
             <button
@@ -160,17 +160,22 @@ export const SubscriptionPanel: React.FC = () => {
                   </div>
                 </div>
                 <div className="p-4 rounded-xl bg-slate-950 border border-slate-800">
-                  <div className="text-slate-400">Sécurité passerelle</div>
+                  <div className="text-slate-400">Passerelle Mobile Money</div>
                   <div className="text-xs font-semibold text-emerald-400 mt-1 flex items-center gap-1.5">
                     <ShieldCheck className="w-4 h-4" />
                     <span>
                       {status.lastPaymentProvider === 'saspay'
-                        ? 'Lien officiel SasPay vérifié'
+                        ? 'SasPay Mobile Money vérifié (SUCCESS)'
                         : status.gatewayConfigured
-                        ? 'Clé API serveur active'
-                        : 'Validation serveur active'}
+                        ? 'SasPay API active'
+                        : 'Validation SasPay active'}
                     </span>
                   </div>
+                  {(status.lastChargedAmount || status.lastNetAmount) && (
+                    <div className="text-[11px] font-mono text-slate-400 mt-1">
+                      Débité : {status.lastChargedAmount || '—'} · Net : {status.lastNetAmount || '—'}
+                    </div>
+                  )}
                 </div>
               </div>
             </div>

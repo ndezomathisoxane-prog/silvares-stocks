@@ -1,7 +1,8 @@
 import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
 import { useAuth } from './AuthContext';
+import { generateIdempotencyKey } from '../services/saspayService';
 
-export type PaymentProvider = 'saspay' | 'fedapay' | 'notchpay' | 'paystack' | 'stripe';
+export type PaymentProvider = 'saspay';
 export type SubscriptionPlan = 'FREE' | 'ANNUAL_PRO';
 
 export interface SubscriptionStatus {
@@ -17,6 +18,8 @@ export interface SubscriptionStatus {
   expiresAt: string | null;
   lastPaymentRef: string | null;
   lastPaymentProvider: PaymentProvider | null;
+  lastChargedAmount?: string | null;
+  lastNetAmount?: string | null;
   gatewayConfigured: boolean;
   webhookConfigured?: boolean;
   paymentLinkUrl: string;
@@ -25,23 +28,30 @@ export interface SubscriptionStatus {
 
 export interface PendingCheckoutState {
   reference: string;
+  gatewayTxId?: string;
+  idempotencyKey?: string;
   provider: PaymentProvider;
-  mode: 'live' | 'preview' | 'link';
+  mode: 'softpay' | 'checkout' | 'link';
   checkoutUrl: string | null;
   autoDetectEnabled: boolean;
+  requiresOtpConfirmation?: boolean;
+  network?: string;
   startedAt: string;
 }
 
 export interface CheckoutResponse {
   ok: boolean;
-  mode?: 'live' | 'preview' | 'link';
+  mode?: 'softpay' | 'checkout' | 'link';
   reference?: string;
   gatewayTxId?: string;
+  idempotencyKey?: string;
   provider?: PaymentProvider;
   amount?: number;
+  amountDecimal?: string;
   currency?: string;
   checkoutUrl?: string | null;
   autoDetectEnabled?: boolean;
+  requiresOtpConfirmation?: boolean;
   message?: string;
   error?: string;
 }
@@ -75,10 +85,14 @@ export interface SubscriptionContextType {
   canPerformOperation: () => boolean;
   consumeOperation: (operationType: string) => boolean;
   startAnnualCheckout: (payload: {
-    provider: PaymentProvider;
+    provider?: PaymentProvider;
     email: string;
     phone?: string;
     customerName?: string;
+    country?: string;
+    network?: string;
+    otp?: string;
+    idempotencyKey?: string;
   }) => Promise<CheckoutResponse>;
   verifyAnnualPayment: (reference: string, externalRef?: string) => Promise<VerifyPaymentResponse>;
 }
@@ -103,6 +117,8 @@ function makeDefaultStatus(workspaceId = 'default'): SubscriptionStatus {
     expiresAt: null,
     lastPaymentRef: null,
     lastPaymentProvider: null,
+    lastChargedAmount: null,
+    lastNetAmount: null,
     gatewayConfigured: false,
     webhookConfigured: false,
     paymentLinkUrl: DEFAULT_PAYMENT_LINK,
@@ -138,6 +154,7 @@ function readCachedStatus(workspaceId: string): SubscriptionStatus {
       annualPrice: DEFAULT_ANNUAL_PRICE,
       paymentLinkUrl: DEFAULT_PAYMENT_LINK,
       defaultProvider: 'saspay',
+      lastPaymentProvider: parsed.lastPaymentRef ? 'saspay' : null,
       operationsUsed: used,
       remainingFree: Math.max(0, DEFAULT_FREE_LIMIT - used),
       quotaExceeded: plan !== 'ANNUAL_PRO' && used >= DEFAULT_FREE_LIMIT,
@@ -165,7 +182,10 @@ function readPendingCheckout(workspaceId: string): PendingCheckoutState | null {
       localStorage.removeItem(getPendingKey(workspaceId));
       return null;
     }
-    return parsed;
+    return {
+      ...parsed,
+      provider: 'saspay',
+    };
   } catch {
     return null;
   }
@@ -267,7 +287,7 @@ export const SubscriptionProvider: React.FC<{ children: React.ReactNode }> = ({ 
         if (data.paid && data.activated) {
           setPendingCheckout(null);
           setAutoActivatedNotice(
-            'Paiement SasPay détecté automatiquement ! Votre abonnement Annuel Pro est maintenant actif.'
+            'Paiement SasPay Mobile Money confirmé (SUCCESS) ! Votre abonnement Annuel Pro est maintenant actif.'
           );
         }
         return data;
@@ -322,6 +342,7 @@ export const SubscriptionProvider: React.FC<{ children: React.ReactNode }> = ({ 
     if (!pendingCheckout && !isUpgradeModalOpen) return;
 
     const refToCheck = pendingCheckout?.reference;
+    const paymentIdToCheck = pendingCheckout?.gatewayTxId;
     const runCheck = () => {
       if (pendingCheckout) {
         const ageMs = Date.now() - new Date(pendingCheckout.startedAt).getTime();
@@ -330,7 +351,7 @@ export const SubscriptionProvider: React.FC<{ children: React.ReactNode }> = ({ 
           return;
         }
       }
-      void checkPaymentStatus(refToCheck);
+      void checkPaymentStatus(refToCheck, paymentIdToCheck);
     };
 
     const intervalId = window.setInterval(runCheck, AUTO_POLL_INTERVAL_MS);
@@ -386,7 +407,7 @@ export const SubscriptionProvider: React.FC<{ children: React.ReactNode }> = ({ 
     (operationType: string): boolean => {
       if (!isAnnualActive && status.operationsUsed >= status.freeLimit) {
         openUpgradeModal(
-          `Vous avez atteint le plafond de ${status.freeLimit} opérations gratuites. Activez l’abonnement annuel (${status.annualPrice.toLocaleString('fr-FR')} FCFA/an) pour continuer sans limite.`
+          `Vous avez atteint le plafond de ${status.freeLimit} opérations gratuites. Activez l’abonnement annuel (${status.annualPrice.toLocaleString('fr-FR')} FCFA/an) par SasPay Mobile Money pour continuer.`
         );
         return false;
       }
@@ -420,7 +441,7 @@ export const SubscriptionProvider: React.FC<{ children: React.ReactNode }> = ({ 
             if (res.status === 402) {
               openUpgradeModal(
                 data?.message ||
-                  `Quota de ${status.freeLimit} opérations gratuites atteint. Passez à l’abonnement annuel.`
+                  `Quota de ${status.freeLimit} opérations gratuites atteint. Passez à l’abonnement annuel SasPay Mobile Money.`
               );
             }
           })
@@ -435,11 +456,14 @@ export const SubscriptionProvider: React.FC<{ children: React.ReactNode }> = ({ 
   );
 
   const startAnnualCheckout: SubscriptionContextType['startAnnualCheckout'] = async (payload) => {
+    const idempotencyKey = payload.idempotencyKey || generateIdempotencyKey();
+
     const buildSaspayFallback = (): CheckoutResponse => {
       const ref = `SUB-LOCAL-${Date.now()}`;
       const url = status.paymentLinkUrl || DEFAULT_PAYMENT_LINK;
       setPendingCheckout({
         reference: ref,
+        idempotencyKey,
         provider: 'saspay',
         mode: 'link',
         checkoutUrl: url,
@@ -450,13 +474,15 @@ export const SubscriptionProvider: React.FC<{ children: React.ReactNode }> = ({ 
         ok: true,
         mode: 'link',
         reference: ref,
+        idempotencyKey,
         provider: 'saspay',
         amount: status.annualPrice,
+        amountDecimal: status.annualPrice.toFixed(2),
         currency: status.currency,
         checkoutUrl: url,
         autoDetectEnabled: false,
         message:
-          'Réglez 25 000 FCFA sur SasPay via le bouton ci-dessous, puis saisissez votre référence de transaction SasPay pour activer l’abonnement.',
+          'Réglez 25 000 FCFA sur SasPay Mobile Money via le lien ci-dessous, puis saisissez votre référence de transaction SasPay.',
       };
     };
 
@@ -471,7 +497,11 @@ export const SubscriptionProvider: React.FC<{ children: React.ReactNode }> = ({ 
           'Content-Type': 'application/json',
           Authorization: `Bearer ${token}`,
         },
-        body: JSON.stringify(payload),
+        body: JSON.stringify({
+          ...payload,
+          provider: 'saspay',
+          idempotencyKey,
+        }),
       });
 
       const contentType = res.headers.get('content-type') || '';
@@ -481,31 +511,29 @@ export const SubscriptionProvider: React.FC<{ children: React.ReactNode }> = ({ 
         : ({} as CheckoutResponse & { error?: string });
 
       if (!res.ok) {
-        if (payload.provider === 'saspay' && (!isJson || res.status === 404 || res.status >= 500)) {
+        if (!isJson || res.status === 404 || res.status >= 500) {
           return buildSaspayFallback();
         }
         return {
           ok: false,
-          error: data.error || 'Impossible d’initialiser le paiement.',
+          error: data.error || 'Impossible d’initialiser le paiement Mobile Money SasPay.',
         };
       }
 
       if (!isJson || !data.reference) {
-        if (payload.provider === 'saspay') {
-          return buildSaspayFallback();
-        }
-        return {
-          ok: false,
-          error: 'Réponse invalide du serveur de paiement.',
-        };
+        return buildSaspayFallback();
       }
 
       setPendingCheckout({
         reference: data.reference,
-        provider: data.provider || payload.provider,
-        mode: data.mode || (payload.provider === 'saspay' ? 'link' : 'preview'),
+        gatewayTxId: data.gatewayTxId,
+        idempotencyKey: data.idempotencyKey || idempotencyKey,
+        provider: 'saspay',
+        mode: data.mode || 'link',
         checkoutUrl: data.checkoutUrl || null,
         autoDetectEnabled: Boolean(data.autoDetectEnabled),
+        requiresOtpConfirmation: Boolean(data.requiresOtpConfirmation),
+        network: payload.network,
         startedAt: new Date().toISOString(),
       });
 
@@ -514,13 +542,7 @@ export const SubscriptionProvider: React.FC<{ children: React.ReactNode }> = ({ 
         ok: true,
       };
     } catch {
-      if (payload.provider === 'saspay') {
-        return buildSaspayFallback();
-      }
-      return {
-        ok: false,
-        error: 'Erreur réseau lors de l’initialisation du paiement.',
-      };
+      return buildSaspayFallback();
     }
   };
 
@@ -589,14 +611,14 @@ export const SubscriptionProvider: React.FC<{ children: React.ReactNode }> = ({ 
       if (!res.ok || !data.activated) {
         return {
           ok: false,
-          error: data.error || 'Paiement non encore confirmé.',
+          error: data.error || 'Paiement SasPay non encore confirmé (statut SUCCESS requis).',
         };
       }
       if (data.status) {
         applyServerStatus(data.status);
       }
       setPendingCheckout(null);
-      setAutoActivatedNotice('Abonnement Annuel Pro activé pour 12 mois !');
+      setAutoActivatedNotice('Abonnement Annuel Pro activé pour 12 mois via SasPay Mobile Money !');
       return { ok: true, activated: true };
     } catch {
       if (externalRef) {
@@ -604,7 +626,7 @@ export const SubscriptionProvider: React.FC<{ children: React.ReactNode }> = ({ 
       }
       return {
         ok: false,
-        error: 'Erreur réseau lors de la vérification du paiement.',
+        error: 'Erreur réseau lors de la vérification du paiement SasPay.',
       };
     }
   };

@@ -21,10 +21,10 @@ interface RecentReceiptsPanelProps {
 
 const PAYMENT_METHOD_LABELS: Record<PaymentMethod, string> = {
   ESPECES: 'Espèces',
-  WAVE: 'Wave',
+  SASPAY_MOMO: 'SasPay Mobile Money',
+  WAVE: 'Wave (Mobile Money)',
   ORANGE_MONEY: 'Orange Money',
   MTN_MOMO: 'MTN MoMo',
-  CARTE_BANCAIRE: 'Carte bancaire',
   CREDIT_CLIENT: 'Crédit client',
   MIXTE: 'Paiement mixte',
 };

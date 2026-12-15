@@ -145,15 +145,22 @@ export const AnalyticsScreen: React.FC = () => {
   // Payment Breakdown
   const paymentMethodTotals: { [key: string]: number } = {
     ESPECES: 0,
-    WAVE: 0,
-    ORANGE_MONEY: 0,
-    CARTE_BANCAIRE: 0,
+    SASPAY_MOMO: 0,
     CREDIT_CLIENT: 0,
   };
 
   relevantSales.forEach((s) => {
     s.payments.forEach((p) => {
-      paymentMethodTotals[p.method] = (paymentMethodTotals[p.method] || 0) + p.amount;
+      if (
+        p.method === 'SASPAY_MOMO' ||
+        p.method === 'WAVE' ||
+        p.method === 'ORANGE_MONEY' ||
+        p.method === 'MTN_MOMO'
+      ) {
+        paymentMethodTotals.SASPAY_MOMO += p.amount;
+      } else {
+        paymentMethodTotals[p.method] = (paymentMethodTotals[p.method] || 0) + p.amount;
+      }
     });
   });
 
@@ -697,9 +704,7 @@ export const AnalyticsScreen: React.FC = () => {
 
         const paymentRows = [
           { key: 'ESPECES', label: 'Espèces (Cash en Caisse)' },
-          { key: 'WAVE', label: 'Wave Sénégal (Mobile Money)' },
-          { key: 'ORANGE_MONEY', label: 'Orange Money & MoMo' },
-          { key: 'CARTE_BANCAIRE', label: 'Cartes Bancaires (TPE)' },
+          { key: 'SASPAY_MOMO', label: 'SasPay Mobile Money (MTN, Orange, Wave, Moov)' },
           { key: 'CREDIT_CLIENT', label: 'Ventes à Crédit (Compte Client)' },
         ].map((m) => {
           const amt = paymentMethodTotals[m.key] || 0;
@@ -1335,11 +1340,9 @@ export const AnalyticsScreen: React.FC = () => {
 
           <div className="space-y-3 pt-1">
             {[
-              { key: 'ESPECES', label: 'Espèces (Cash en Caisse)', color: 'bg-emerald-500', textCol: 'text-emerald-400' },
-              { key: 'WAVE', label: 'Wave Sénégal (Mobile Money)', color: 'bg-white', textCol: 'text-white' },
-              { key: 'ORANGE_MONEY', label: 'Orange Money & MoMo', color: 'bg-orange-400', textCol: 'text-orange-400' },
-              { key: 'CARTE_BANCAIRE', label: 'Cartes Bancaires (TPE)', color: 'bg-zinc-400', textCol: 'text-zinc-300' },
-              { key: 'CREDIT_CLIENT', label: 'Ventes à Crédit (Compte Client)', color: 'bg-zinc-600', textCol: 'text-zinc-400' },
+              { key: 'ESPECES', label: 'Espèces (Cash en Caisse)', color: 'bg-white', textCol: 'text-white' },
+              { key: 'SASPAY_MOMO', label: 'SasPay Mobile Money', color: 'bg-emerald-500', textCol: 'text-emerald-400' },
+              { key: 'CREDIT_CLIENT', label: 'Ventes à Crédit (Compte Client)', color: 'bg-zinc-500', textCol: 'text-zinc-300' },
             ].map((method) => {
               const amount = paymentMethodTotals[method.key] || 0;
               const pct = totalRevenue > 0 ? (amount / totalRevenue) * 100 : 0;

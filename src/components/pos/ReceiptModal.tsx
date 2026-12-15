@@ -54,7 +54,13 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({ sale, onClose }) => 
     });
     text += `--------------------------------\n`;
     text += `*${isRefundTicket ? 'NET A REMBOURSER' : 'TOTAL A PAYER'}: ${formatMoney(sale.total)}*\n`;
-    text += `Paiement: ${sale.payments.map((p) => `${p.method}: ${formatMoney(p.amount)}`).join(', ')}\n`;
+    const formatPaymentLabel = (method: string) => {
+      if (method === 'SASPAY_MOMO') return 'SasPay Mobile Money';
+      if (method === 'CREDIT_CLIENT') return 'Crédit Client';
+      if (method === 'ESPECES') return 'Espèces';
+      return method.replace(/_/g, ' ');
+    };
+    text += `Paiement: ${sale.payments.map((p) => `${formatPaymentLabel(p.method)}: ${formatMoney(p.amount)}`).join(', ')}\n`;
     if (sale.changeReturned > 0) {
       text += `Monnaie Rendue: ${formatMoney(sale.changeReturned)}\n`;
     }
@@ -215,7 +221,15 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({ sale, onClose }) => 
             <div className="py-2 border-b border-dashed border-slate-300 text-[10px] space-y-0.5">
               {sale.payments.map((p, idx) => (
                 <div key={idx} className="flex justify-between text-slate-700">
-                  <span className="font-semibold uppercase">{p.method.replace('_', ' ')}:</span>
+                  <span className="font-semibold uppercase">
+                    {p.method === 'SASPAY_MOMO'
+                      ? 'SASPAY MOBILE MONEY'
+                      : p.method === 'CREDIT_CLIENT'
+                      ? 'CRÉDIT CLIENT'
+                      : p.method === 'ESPECES'
+                      ? 'ESPÈCES'
+                      : p.method.replace(/_/g, ' ')}:
+                  </span>
                   <span className="tabular-nums font-bold">{formatMoney(p.amount)}</span>
                 </div>
               ))}

@@ -1,5 +1,6 @@
-import React, { useState, useRef } from 'react';
+import React, { useState, useRef, useEffect, useMemo } from 'react';
 import { useApp } from '../../context/AppContext';
+import { useAuth } from '../../context/AuthContext';
 import {
   CartItem,
   Customer,
@@ -21,9 +22,9 @@ import {
   RotateCcw,
   ShieldCheck,
   Check,
+  CheckCircle2,
   Star,
   Tag,
-  CreditCard,
   Banknote,
   Smartphone,
   Users,
@@ -33,6 +34,8 @@ import {
   Pause,
   Play,
   Settings,
+  ExternalLink,
+  RefreshCw,
   X,
 } from 'lucide-react';
 import { ReceiptModal } from './ReceiptModal';
@@ -44,6 +47,15 @@ import {
   getProductDisplayRef,
   matchesProductSearch,
 } from '../../utils/productReference';
+import {
+  confirmSaspayOtp,
+  fetchSaspayConfig,
+  generateIdempotencyKey,
+  initiateSaspaySoftpay,
+  retrySaspayPayment,
+  SaspayConfigResponse,
+  verifySaspayPayment,
+} from '../../services/saspayService';
 
 export const POSScreen: React.FC = () => {
   const {
@@ -69,6 +81,8 @@ export const POSScreen: React.FC = () => {
     canAccessTab,
   } = useApp();
 
+  const { token } = useAuth();
+
   // Search & Filters
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedCategory, setSelectedCategory] = useState<string>('all');
@@ -90,6 +104,21 @@ export const POSScreen: React.FC = () => {
   const [paymentReference, setPaymentReference] = useState('');
   const [splitCashAmount, setSplitCashAmount] = useState<number>(0);
   const [splitDigitalAmount, setSplitDigitalAmount] = useState<number>(0);
+
+  // SasPay Mobile Money POS state
+  const [saspayConfig, setSaspayConfig] = useState<SaspayConfigResponse | null>(null);
+  const [saspayCountry, setSaspayCountry] = useState('CM');
+  const [saspayNetwork, setSaspayNetwork] = useState('mtn_cm');
+  const [saspayPhone, setSaspayPhone] = useState('');
+  const [saspayOtp, setSaspayOtp] = useState('');
+  const [saspayTxId, setSaspayTxId] = useState<string | null>(null);
+  const [saspayIdempotencyKey, setSaspayIdempotencyKey] = useState<string>('');
+  const [saspayCheckoutUrl, setSaspayCheckoutUrl] = useState<string | null>(null);
+  const [saspayStatus, setSaspayStatus] = useState<'IDLE' | 'PENDING' | 'SUCCESS' | 'FAILED' | 'CANCELLED'>('IDLE');
+  const [saspayRequiresOtpConfirm, setSaspayRequiresOtpConfirm] = useState(false);
+  const [saspayBusy, setSaspayBusy] = useState(false);
+  const [saspayError, setSaspayError] = useState<string | null>(null);
+  const [saspayInfo, setSaspayInfo] = useState<string | null>(null);
 
   // Sub-modals & Return mode
   const [isReturnMode, setIsReturnMode] = useState(false);
@@ -240,6 +269,67 @@ export const POSScreen: React.FC = () => {
     }, 0)
   );
 
+  useEffect(() => {
+    if (!token || !showPaymentModal) return;
+    let active = true;
+    void fetchSaspayConfig(token).then((cfg) => {
+      if (!active || !cfg) return;
+      setSaspayConfig(cfg);
+    });
+    return () => {
+      active = false;
+    };
+  }, [token, showPaymentModal]);
+
+  const saspayCountries = useMemo(
+    () =>
+      saspayConfig?.countries?.length
+        ? saspayConfig.countries
+        : [
+            { code: 'CM', name: 'Cameroun', currency: 'XAF' },
+            { code: 'SN', name: 'Sénégal', currency: 'XOF' },
+            { code: 'CI', name: "Côte d'Ivoire", currency: 'XOF' },
+            { code: 'BJ', name: 'Bénin', currency: 'XOF' },
+            { code: 'TG', name: 'Togo', currency: 'XOF' },
+          ],
+    [saspayConfig]
+  );
+
+  const saspayAllNetworks = useMemo(
+    () =>
+      saspayConfig?.networks?.length
+        ? saspayConfig.networks
+        : [
+            { code: 'mtn_cm', name: 'MTN Mobile Money (CM)', country: 'CM', currency: 'XAF', otpRequired: false },
+            { code: 'orange_cm', name: 'Orange Money (CM)', country: 'CM', currency: 'XAF', otpRequired: false },
+            { code: 'wave_sn', name: 'Wave (SN)', country: 'SN', currency: 'XOF', otpRequired: false },
+            { code: 'orange_sn', name: 'Orange Money (SN)', country: 'SN', currency: 'XOF', otpRequired: true },
+            { code: 'orange_ci', name: 'Orange Money (CI)', country: 'CI', currency: 'XOF', otpRequired: true },
+            { code: 'mtn_ci', name: 'MTN MoMo (CI)', country: 'CI', currency: 'XOF', otpRequired: false },
+            { code: 'mtn_bj', name: 'MTN MoMo (BJ)', country: 'BJ', currency: 'XOF', otpRequired: false },
+          ],
+    [saspayConfig]
+  );
+
+  const saspayCountryNetworks = useMemo(() => {
+    const filtered = saspayAllNetworks.filter((n) => n.country === saspayCountry);
+    return filtered.length > 0 ? filtered : saspayAllNetworks;
+  }, [saspayAllNetworks, saspayCountry]);
+
+  const selectedSaspayNetworkObj = useMemo(
+    () => saspayCountryNetworks.find((n) => n.code === saspayNetwork) || saspayCountryNetworks[0],
+    [saspayCountryNetworks, saspayNetwork]
+  );
+
+  useEffect(() => {
+    if (
+      saspayCountryNetworks.length > 0 &&
+      !saspayCountryNetworks.some((n) => n.code === saspayNetwork)
+    ) {
+      setSaspayNetwork(saspayCountryNetworks[0].code);
+    }
+  }, [saspayCountryNetworks, saspayNetwork]);
+
   // Prepare payment modal
   const handleOpenCheckout = () => {
     if (cart.length === 0) return;
@@ -247,7 +337,131 @@ export const POSScreen: React.FC = () => {
     setSplitCashAmount(Math.round(total / 2));
     setSplitDigitalAmount(total - Math.round(total / 2));
     setPaymentReference('');
+    setSaspayPhone(selectedCustomer?.phone || '');
+    setSaspayOtp('');
+    setSaspayTxId(null);
+    setSaspayIdempotencyKey('');
+    setSaspayCheckoutUrl(null);
+    setSaspayStatus('IDLE');
+    setSaspayRequiresOtpConfirm(false);
+    setSaspayError(null);
+    setSaspayInfo(null);
     setShowPaymentModal(true);
+  };
+
+  const handleLaunchSaspayPos = async () => {
+    if (!token) {
+      setSaspayError('Session requise pour lancer un encaissement SasPay.');
+      return;
+    }
+    const mobileMoneyAmount =
+      selectedMethod === 'MIXTE' ? splitDigitalAmount : total;
+    if (mobileMoneyAmount <= 0) {
+      setSaspayError('Le montant Mobile Money doit être supérieur à 0.');
+      return;
+    }
+    if (!saspayPhone.trim()) {
+      setSaspayError('Saisissez le numéro de téléphone Mobile Money du client.');
+      return;
+    }
+    setSaspayError(null);
+    setSaspayInfo(null);
+    setSaspayBusy(true);
+    const idempotencyKey = generateIdempotencyKey();
+    setSaspayIdempotencyKey(idempotencyKey);
+
+    try {
+      const currencyCode =
+        saspayCountries.find((c) => c.code === saspayCountry)?.currency || 'XAF';
+      const res = await initiateSaspaySoftpay(token, {
+        scope: 'pos',
+        amount: mobileMoneyAmount,
+        currency: currencyCode,
+        country: saspayCountry,
+        network: selectedSaspayNetworkObj?.code || saspayNetwork,
+        phone: saspayPhone.trim(),
+        email: selectedCustomer?.email || organization.email,
+        customerName: selectedCustomer?.name || 'Client Comptoir',
+        description: `Encaissement POS ${organization.tradeName}`,
+        otp: selectedSaspayNetworkObj?.otpRequired && saspayOtp.trim() ? saspayOtp.trim() : undefined,
+        idempotencyKey,
+      });
+
+      if (!res.ok || !res.paymentId) {
+        setSaspayError(res.error || 'Échec du paiement Mobile Money SasPay.');
+        return;
+      }
+
+      setSaspayTxId(res.paymentId);
+      setPaymentReference(res.paymentId);
+      setSaspayCheckoutUrl(res.checkoutUrl || null);
+      setSaspayRequiresOtpConfirm(Boolean(res.requiresOtpConfirmation));
+      setSaspayStatus(res.status || 'PENDING');
+      setSaspayInfo(
+        res.message ||
+          'Demande SasPay Mobile Money envoyée. Vérifiez la confirmation SUCCESS avant de valider le ticket.'
+      );
+    } finally {
+      setSaspayBusy(false);
+    }
+  };
+
+  const handleVerifySaspayPos = async () => {
+    if (!token || !saspayTxId) return;
+    setSaspayError(null);
+    setSaspayBusy(true);
+    try {
+      const res = await verifySaspayPayment(token, saspayTxId);
+      setSaspayStatus(res.status);
+      if (res.verified && res.status === 'SUCCESS') {
+        setPaymentReference(res.paymentId);
+        setSaspayInfo(
+          `Paiement SasPay confirmé (SUCCESS)${res.netAmount ? ` · Net: ${res.netAmount} ${res.currency || ''}` : ''}.`
+        );
+      } else if (res.status === 'FAILED' || res.status === 'CANCELLED') {
+        setSaspayError(res.error || 'Paiement SasPay refusé ou annulé.');
+      } else {
+        setSaspayInfo('Paiement encore en attente (PENDING) sur le téléphone du client.');
+      }
+    } finally {
+      setSaspayBusy(false);
+    }
+  };
+
+  const handleConfirmSaspayPosOtp = async () => {
+    if (!token || !saspayTxId || !saspayOtp.trim()) return;
+    setSaspayError(null);
+    setSaspayBusy(true);
+    try {
+      const res = await confirmSaspayOtp(token, saspayTxId, saspayOtp.trim());
+      if (!res.ok) {
+        setSaspayError(res.error || 'Code OTP invalide.');
+        return;
+      }
+      setSaspayOtp('');
+      setSaspayRequiresOtpConfirm(false);
+      await handleVerifySaspayPos();
+    } finally {
+      setSaspayBusy(false);
+    }
+  };
+
+  const handleRetrySaspayPos = async () => {
+    if (!token || !saspayTxId) return;
+    setSaspayError(null);
+    setSaspayBusy(true);
+    try {
+      const res = await retrySaspayPayment(token, saspayTxId, saspayIdempotencyKey);
+      if (!res.ok) {
+        setSaspayError(res.error || 'Impossible de relancer le paiement SasPay.');
+        return;
+      }
+      setSaspayStatus(res.status || 'PENDING');
+      setSaspayCheckoutUrl(res.checkoutUrl || null);
+      setSaspayInfo('Nouvelle tentative SasPay envoyée avec la même clé d’idempotence.');
+    } finally {
+      setSaspayBusy(false);
+    }
   };
 
   // Validate and submit Sale / Return / Exchange
@@ -289,7 +503,11 @@ export const POSScreen: React.FC = () => {
     } else if (selectedMethod === 'MIXTE') {
       payments = [
         { method: 'ESPECES', amount: splitCashAmount },
-        { method: 'WAVE', amount: splitDigitalAmount, reference: paymentReference || 'WAVE-MIXTE' },
+        {
+          method: 'SASPAY_MOMO',
+          amount: splitDigitalAmount,
+          reference: paymentReference || saspayTxId || 'SASPAY-MIXTE',
+        },
       ];
       paid = total;
       change = 0;
@@ -1084,7 +1302,7 @@ export const POSScreen: React.FC = () => {
                 <label className="block text-xs font-semibold text-slate-300 mb-2">
                   Mode de règlement :
                 </label>
-                <div className="grid grid-cols-3 gap-2">
+                <div className="grid grid-cols-2 gap-2">
                   <button
                     type="button"
                     onClick={() => setSelectedMethod('ESPECES')}
@@ -1100,41 +1318,15 @@ export const POSScreen: React.FC = () => {
 
                   <button
                     type="button"
-                    onClick={() => setSelectedMethod('WAVE')}
+                    onClick={() => setSelectedMethod('SASPAY_MOMO')}
                     className={`p-2.5 rounded-lg border text-xs font-semibold flex flex-col items-center gap-1.5 transition-all ${
-                      selectedMethod === 'WAVE'
-                        ? 'bg-cyan-500/10 border-cyan-500 text-cyan-400'
-                        : 'bg-slate-800 border-slate-700 text-slate-300 hover:border-slate-600'
-                    }`}
-                  >
-                    <Smartphone className="w-4 h-4" />
-                    <span>Wave Sénégal</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => setSelectedMethod('ORANGE_MONEY')}
-                    className={`p-2.5 rounded-lg border text-xs font-semibold flex flex-col items-center gap-1.5 transition-all ${
-                      selectedMethod === 'ORANGE_MONEY'
+                      selectedMethod === 'SASPAY_MOMO'
                         ? 'bg-orange-500/10 border-orange-500 text-orange-400'
                         : 'bg-slate-800 border-slate-700 text-slate-300 hover:border-slate-600'
                     }`}
                   >
                     <Smartphone className="w-4 h-4" />
-                    <span>Orange Money</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => setSelectedMethod('CARTE_BANCAIRE')}
-                    className={`p-2.5 rounded-lg border text-xs font-semibold flex flex-col items-center gap-1.5 transition-all ${
-                      selectedMethod === 'CARTE_BANCAIRE'
-                        ? 'bg-purple-500/10 border-purple-500 text-purple-400'
-                        : 'bg-slate-800 border-slate-700 text-slate-300 hover:border-slate-600'
-                    }`}
-                  >
-                    <CreditCard className="w-4 h-4" />
-                    <span>Carte Bancaire</span>
+                    <span>SasPay Mobile Money</span>
                   </button>
 
                   <button
@@ -1160,7 +1352,7 @@ export const POSScreen: React.FC = () => {
                     }`}
                   >
                     <Banknote className="w-4 h-4" />
-                    <span>Paiement Mixte</span>
+                    <span>Mixte (Espèces + SasPay)</span>
                   </button>
                 </div>
               </div>
@@ -1231,29 +1423,148 @@ export const POSScreen: React.FC = () => {
                 )
               )}
 
-              {(selectedMethod === 'WAVE' ||
-                selectedMethod === 'ORANGE_MONEY' ||
-                selectedMethod === 'MTN_MOMO' ||
-                selectedMethod === 'CARTE_BANCAIRE') && (
+              {selectedMethod === 'SASPAY_MOMO' && (
                 <div className="space-y-3 p-3.5 bg-slate-800/40 rounded-lg border border-slate-700">
                   <div className="flex items-center justify-between text-xs">
-                    <span className="text-slate-300">Montant à encaisser :</span>
-                    <span className="font-mono font-bold text-white">{formatMoney(total)}</span>
+                    <span className="text-slate-300">Montant Mobile Money SasPay :</span>
+                    <span className="font-mono font-bold text-emerald-400 tabular-nums">
+                      {formatMoney(total)}
+                    </span>
                   </div>
+
+                  {saspayError && (
+                    <div className="p-2.5 rounded bg-rose-950/50 border border-rose-500/40 text-[11px] text-rose-300 flex items-center gap-2">
+                      <AlertCircle className="w-3.5 h-3.5 text-rose-400 shrink-0" />
+                      <span>{saspayError}</span>
+                    </div>
+                  )}
+
+                  {saspayInfo && (
+                    <div className="p-2.5 rounded bg-emerald-950/40 border border-emerald-500/40 text-[11px] text-emerald-300 flex items-center gap-2">
+                      <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                      <span>{saspayInfo}</span>
+                    </div>
+                  )}
+
+                  {saspayConfig?.apiConfigured && total > 0 && (
+                    <div className="space-y-2.5 pt-1 border-t border-slate-700/70">
+                      <div className="grid grid-cols-2 gap-2">
+                        <div>
+                          <label className="block text-[11px] text-slate-400 mb-1">Pays</label>
+                          <select
+                            value={saspayCountry}
+                            onChange={(e) => setSaspayCountry(e.target.value)}
+                            className="w-full px-2.5 py-1.5 bg-slate-900 border border-slate-700 rounded text-xs text-white"
+                          >
+                            {saspayCountries.map((c) => (
+                              <option key={c.code} value={c.code}>
+                                {c.name} ({c.currency})
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                        <div>
+                          <label className="block text-[11px] text-slate-400 mb-1">
+                            Opérateur Mobile Money
+                          </label>
+                          <select
+                            value={selectedSaspayNetworkObj?.code || saspayNetwork}
+                            onChange={(e) => setSaspayNetwork(e.target.value)}
+                            className="w-full px-2.5 py-1.5 bg-slate-900 border border-slate-700 rounded text-xs text-white"
+                          >
+                            {saspayCountryNetworks.map((n) => (
+                              <option key={n.code} value={n.code}>
+                                {n.name}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                      </div>
+
+                      <div className="flex gap-2">
+                        <input
+                          type="tel"
+                          placeholder="Téléphone Mobile Money (+237...)"
+                          value={saspayPhone}
+                          onChange={(e) => setSaspayPhone(e.target.value)}
+                          className="flex-1 px-2.5 py-1.5 bg-slate-900 border border-slate-700 rounded text-xs font-mono text-white"
+                        />
+                        {!saspayTxId ? (
+                          <button
+                            type="button"
+                            onClick={handleLaunchSaspayPos}
+                            disabled={saspayBusy}
+                            className="px-3 py-1.5 bg-emerald-500 hover:bg-emerald-400 disabled:opacity-60 text-slate-950 font-bold text-xs rounded transition-colors shrink-0"
+                          >
+                            {saspayBusy ? 'Envoi...' : 'Pousser SasPay'}
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={handleVerifySaspayPos}
+                            disabled={saspayBusy}
+                            className="px-3 py-1.5 bg-white hover:bg-slate-200 disabled:opacity-60 text-slate-950 font-bold text-xs rounded transition-colors flex items-center gap-1 shrink-0"
+                          >
+                            <RefreshCw className={`w-3 h-3 ${saspayBusy ? 'animate-spin' : ''}`} />
+                            <span>Vérifier</span>
+                          </button>
+                        )}
+                      </div>
+
+                      {(selectedSaspayNetworkObj?.otpRequired || saspayRequiresOtpConfirm) && (
+                        <div className="flex gap-2">
+                          <input
+                            type="text"
+                            placeholder="Code OTP Mobile Money"
+                            value={saspayOtp}
+                            onChange={(e) => setSaspayOtp(e.target.value)}
+                            className="flex-1 px-2.5 py-1.5 bg-slate-900 border border-slate-700 rounded text-xs font-mono text-white"
+                          />
+                          {saspayRequiresOtpConfirm && saspayTxId && (
+                            <button
+                              type="button"
+                              onClick={handleConfirmSaspayPosOtp}
+                              disabled={saspayBusy}
+                              className="px-3 py-1.5 bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-xs rounded"
+                            >
+                              Confirmer OTP
+                            </button>
+                          )}
+                        </div>
+                      )}
+
+                      {saspayCheckoutUrl && (
+                        <a
+                          href={saspayCheckoutUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="w-full py-1.5 px-3 bg-white hover:bg-slate-200 text-slate-950 font-bold text-xs rounded flex items-center justify-center gap-1.5"
+                        >
+                          <ExternalLink className="w-3.5 h-3.5" />
+                          <span>Ouvrir la page SasPay Mobile Money</span>
+                        </a>
+                      )}
+
+                      {saspayStatus === 'FAILED' && saspayTxId && (
+                        <button
+                          type="button"
+                          onClick={handleRetrySaspayPos}
+                          disabled={saspayBusy}
+                          className="text-[11px] text-amber-300 hover:text-amber-200 underline"
+                        >
+                          Relancer la demande SasPay (même Idempotency-Key)
+                        </button>
+                      )}
+                    </div>
+                  )}
 
                   <div>
                     <label className="block text-[11px] font-medium text-slate-400 mb-1">
-                      Numéro de transaction / Référence de validation :
+                      ID / Référence de transaction SasPay Mobile Money :
                     </label>
                     <input
                       type="text"
-                      placeholder={
-                        selectedMethod === 'WAVE'
-                          ? 'Ex: WAV-SN-998231'
-                          : selectedMethod === 'ORANGE_MONEY'
-                          ? 'Ex: OM-SN-7740192'
-                          : 'Ex: TPE-VISA-8812'
-                      }
+                      placeholder="Ex: SP-MM-20261215-01"
                       value={paymentReference}
                       onChange={(e) => setPaymentReference(e.target.value)}
                       className="w-full px-3 py-1.5 bg-slate-900 border border-slate-700 rounded text-xs text-white font-mono"
@@ -1315,7 +1626,9 @@ export const POSScreen: React.FC = () => {
                       />
                     </div>
                     <div>
-                      <label className="block text-[11px] text-slate-400 mb-1">Part Wave / OM :</label>
+                      <label className="block text-[11px] text-slate-400 mb-1">
+                        Part SasPay Mobile Money :
+                      </label>
                       <input
                         type="number"
                         value={splitDigitalAmount}
@@ -1334,37 +1647,58 @@ export const POSScreen: React.FC = () => {
             </div>
 
             {/* Modal Actions */}
-            <div className="p-4 border-t border-slate-800 flex items-center justify-end gap-3 bg-slate-900">
-              <button
-                type="button"
-                onClick={() => setShowPaymentModal(false)}
-                className="px-4 py-2 text-xs font-medium text-slate-300 hover:text-white bg-slate-800 rounded-lg transition-colors"
-              >
-                Annuler
-              </button>
-              <button
-                type="button"
-                disabled={
-                  (total > 0 && selectedMethod === 'ESPECES' && cashTendered < total) ||
-                  (selectedMethod === 'CREDIT_CLIENT' && !selectedCustomer)
-                }
-                onClick={handleCompleteSale}
-                className={`px-5 py-2 text-xs font-bold rounded-lg transition-colors flex items-center gap-2 ${
-                  (total > 0 && selectedMethod === 'ESPECES' && cashTendered < total) ||
-                  (selectedMethod === 'CREDIT_CLIENT' && !selectedCustomer)
-                    ? 'bg-slate-800 text-slate-500 cursor-not-allowed'
-                    : total < 0
-                    ? 'bg-amber-400 hover:bg-amber-300 text-slate-950 shadow-md'
-                    : 'bg-emerald-500 hover:bg-emerald-400 text-slate-950 shadow-md'
-                }`}
-              >
-                <Check className="w-4 h-4" />
-                <span>
-                  {total < 0
-                    ? 'Valider le Retour & Générer le Ticket'
-                    : 'Valider & Générer le Ticket'}
-                </span>
-              </button>
+            <div className="p-4 border-t border-slate-800 bg-slate-900 space-y-2.5">
+              {total > 0 &&
+                selectedMethod === 'SASPAY_MOMO' &&
+                saspayTxId &&
+                saspayStatus !== 'SUCCESS' && (
+                  <div className="text-[11px] text-amber-300 bg-amber-950/40 border border-amber-500/30 rounded px-3 py-1.5 flex items-center gap-2">
+                    <AlertCircle className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                    <span>
+                      Confirmez le statut <strong>SUCCESS</strong> via « Vérifier » avant de générer le ticket.
+                    </span>
+                  </div>
+                )}
+              <div className="flex items-center justify-end gap-3">
+                <button
+                  type="button"
+                  onClick={() => setShowPaymentModal(false)}
+                  className="px-4 py-2 text-xs font-medium text-slate-300 hover:text-white bg-slate-800 rounded-lg transition-colors"
+                >
+                  Annuler
+                </button>
+                <button
+                  type="button"
+                  disabled={
+                    (total > 0 && selectedMethod === 'ESPECES' && cashTendered < total) ||
+                    (selectedMethod === 'CREDIT_CLIENT' && !selectedCustomer) ||
+                    (total > 0 &&
+                      selectedMethod === 'SASPAY_MOMO' &&
+                      ((Boolean(saspayTxId) && saspayStatus !== 'SUCCESS') ||
+                        (!saspayTxId && !paymentReference.trim())))
+                  }
+                  onClick={handleCompleteSale}
+                  className={`px-5 py-2 text-xs font-bold rounded-lg transition-colors flex items-center gap-2 ${
+                    (total > 0 && selectedMethod === 'ESPECES' && cashTendered < total) ||
+                    (selectedMethod === 'CREDIT_CLIENT' && !selectedCustomer) ||
+                    (total > 0 &&
+                      selectedMethod === 'SASPAY_MOMO' &&
+                      ((Boolean(saspayTxId) && saspayStatus !== 'SUCCESS') ||
+                        (!saspayTxId && !paymentReference.trim())))
+                      ? 'bg-slate-800 text-slate-500 cursor-not-allowed'
+                      : total < 0
+                      ? 'bg-amber-400 hover:bg-amber-300 text-slate-950 shadow-md'
+                      : 'bg-emerald-500 hover:bg-emerald-400 text-slate-950 shadow-md'
+                  }`}
+                >
+                  <Check className="w-4 h-4" />
+                  <span>
+                    {total < 0
+                      ? 'Valider le Retour & Générer le Ticket'
+                      : 'Valider & Générer le Ticket'}
+                  </span>
+                </button>
+              </div>
             </div>
 
           </div>

@@ -143,7 +143,7 @@ export interface CartItem {
   discountPercent?: number; // 0 to 100
 }
 
-export type PaymentMethod = 'ESPECES' | 'WAVE' | 'ORANGE_MONEY' | 'MTN_MOMO' | 'CARTE_BANCAIRE' | 'CREDIT_CLIENT' | 'MIXTE';
+export type PaymentMethod = 'ESPECES' | 'SASPAY_MOMO' | 'WAVE' | 'ORANGE_MONEY' | 'MTN_MOMO' | 'CREDIT_CLIENT' | 'MIXTE';
 
 export interface PaymentDetail {
   method: PaymentMethod;
@@ -209,7 +209,7 @@ export interface ShiftClosure {
   totalWave: number;
   totalOrange: number;
   totalMomo: number;
-  totalCard: number;
+  totalSaspayMomo?: number;
   totalCredit: number;
   totalCashExpenses?: number; // Dépenses déduites de la caisse
   notes?: string;
