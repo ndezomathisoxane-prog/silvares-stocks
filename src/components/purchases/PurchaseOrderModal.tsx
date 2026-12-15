@@ -1,9 +1,8 @@
 import React, { useState, useMemo } from 'react';
 import { useApp } from '../../context/AppContext';
-import { ProductCategory, PurchaseItem, PurchaseOrder } from '../../types';
+import { PurchaseItem, PurchaseOrder } from '../../types';
 import {
   findExactProductMatch,
-  generateNextProductReference,
   getProductDisplayRef,
   matchesProductSearch,
 } from '../../utils/productReference';
@@ -17,7 +16,6 @@ import {
   FileEdit,
   Check,
   Search,
-  PackagePlus,
 } from 'lucide-react';
 
 interface PurchaseOrderModalProps {
@@ -25,34 +23,6 @@ interface PurchaseOrderModalProps {
   defaultSupplierId?: string;
   onClose: () => void;
 }
-
-interface CustomProductDraft {
-  reference: string;
-  name: string;
-  category: ProductCategory;
-  unit: 'pièce' | 'carton' | 'kg' | 'litre' | 'paquet' | 'boîte';
-  purchasePrice: number;
-  sellingPrice: number;
-  vatRate: number;
-}
-
-const CATEGORIES: ProductCategory[] = [
-  'Alimentation & Épicerie',
-  'Boissons & Frais',
-  'Hygiène & Entretien',
-  'Mode & Textile',
-  'Quincaillerie & Brico',
-  'Électronique & Divers',
-];
-
-const UNITS: ('pièce' | 'carton' | 'kg' | 'litre' | 'paquet' | 'boîte')[] = [
-  'pièce',
-  'carton',
-  'kg',
-  'litre',
-  'paquet',
-  'boîte',
-];
 
 export const PurchaseOrderModal: React.FC<PurchaseOrderModalProps> = ({
   order = null,
@@ -63,16 +33,17 @@ export const PurchaseOrderModal: React.FC<PurchaseOrderModalProps> = ({
     suppliers,
     boutiques,
     products,
+    productCategories,
     purchaseOrders,
     selectedBoutiqueId,
     organization,
     currentUser,
     getProductStockInBoutique,
-    addProduct,
     createPurchaseOrder,
     updatePurchaseOrder,
     deletePurchaseOrder,
     formatMoney,
+    setActiveTab,
   } = useApp();
 
   const isEditing = Boolean(order);
@@ -105,23 +76,16 @@ export const PurchaseOrderModal: React.FC<PurchaseOrderModalProps> = ({
     return [];
   });
 
-  const [customDrafts, setCustomDrafts] = useState<Record<string, CustomProductDraft>>({});
   const [productSearch, setProductSearch] = useState('');
   const [categoryFilter, setCategoryFilter] = useState<string>('all');
-  const [showCustomForm, setShowCustomForm] = useState(false);
 
-  const [customReference, setCustomReference] = useState(() =>
-    generateNextProductReference(products)
+  const availableCategories = useMemo(
+    () =>
+      Array.from(
+        new Set([...productCategories, ...products.map((p) => p.category).filter(Boolean)])
+      ),
+    [productCategories, products]
   );
-  const [customName, setCustomName] = useState('');
-  const [customCategory, setCustomCategory] = useState<ProductCategory>('Alimentation & Épicerie');
-  const [customUnit, setCustomUnit] = useState<
-    'pièce' | 'carton' | 'kg' | 'litre' | 'paquet' | 'boîte'
-  >('pièce');
-  const [customQty, setCustomQty] = useState<number>(10);
-  const [customPurchasePrice, setCustomPurchasePrice] = useState<number>(1000);
-  const [customSellingPrice, setCustomSellingPrice] = useState<number>(1300);
-  const [customVatRate, setCustomVatRate] = useState<number>(organization.defaultVatRate ?? 18);
 
   const selectedSupplier = suppliers.find((s) => s.id === supplierId);
   const selectedBoutique = boutiques.find((b) => b.id === boutiqueId);
@@ -188,50 +152,6 @@ export const PurchaseOrderModal: React.FC<PurchaseOrderModalProps> = ({
       handleAddCatalogProduct(filteredCatalogProducts[0].id);
       setProductSearch('');
     }
-  };
-
-  const handleAddCustomProduct = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!customName.trim() || customQty <= 0) return;
-
-    const tempId = `custom-${Date.now()}-${Math.floor(Math.random() * 1000)}`;
-    const resolvedRef = customReference.trim() || generateNextProductReference(products);
-    const generatedSku = `ACH-${String(Date.now()).slice(-5)}`;
-    const safeCost = Math.max(0, customPurchasePrice);
-    const safeQty = Math.max(1, customQty);
-
-    setCustomDrafts((prev) => ({
-      ...prev,
-      [tempId]: {
-        reference: resolvedRef,
-        name: customName.trim(),
-        category: customCategory,
-        unit: customUnit,
-        purchasePrice: safeCost,
-        sellingPrice: Math.max(safeCost, customSellingPrice),
-        vatRate: customVatRate,
-      },
-    }));
-
-    setItems((prev) => [
-      ...prev,
-      {
-        productId: tempId,
-        productName: customName.trim(),
-        productReference: resolvedRef,
-        sku: generatedSku,
-        unit: customUnit,
-        quantity: safeQty,
-        unitCost: safeCost,
-        vatRate: customVatRate,
-        total: safeQty * safeCost,
-      },
-    ]);
-
-    setCustomName('');
-    setCustomReference(generateNextProductReference(products));
-    setCustomQty(10);
-    setShowCustomForm(false);
   };
 
   const handleLoadLowStock = () => {
@@ -310,46 +230,6 @@ export const PurchaseOrderModal: React.FC<PurchaseOrderModalProps> = ({
     setItems((prev) => prev.filter((_, idx) => idx !== index));
   };
 
-  const materializeCustomProducts = (): PurchaseItem[] | null => {
-    const supplier = suppliers.find((s) => s.id === supplierId);
-    const resolved: PurchaseItem[] = [];
-    for (const item of items) {
-      if (!item.productId.startsWith('custom-')) {
-        resolved.push(item);
-        continue;
-      }
-      const draft = customDrafts[item.productId];
-      if (!draft) {
-        resolved.push(item);
-        continue;
-      }
-
-      const created = addProduct({
-        reference: draft.reference,
-        sku: item.sku,
-        barcode: `${Date.now().toString().slice(-10)}`,
-        name: item.productName,
-        category: draft.category,
-        unit: draft.unit,
-        purchasePrice: item.unitCost,
-        sellingPrice: draft.sellingPrice,
-        vatRate: item.vatRate,
-        minThreshold: 5,
-        supplier: supplier?.name || 'Fournisseur',
-        stocks: boutiques.map((b) => ({ boutiqueId: b.id, quantity: 0 })),
-      });
-      if (!created) return null;
-
-      resolved.push({
-        ...item,
-        productId: created.id,
-        productReference: created.reference,
-        sku: created.sku,
-      });
-    }
-    return resolved;
-  };
-
   const subtotalHT = Math.round(items.reduce((sum, i) => sum + i.total, 0));
   const vatAmount = Math.round(
     items.reduce((sum, i) => sum + (i.total * i.vatRate) / 100, 0)
@@ -358,13 +238,11 @@ export const PurchaseOrderModal: React.FC<PurchaseOrderModalProps> = ({
 
   const handleCreate = (initialStatus: 'BROUILLON' | 'COMMANDE' | 'RECU') => {
     if (!supplierId || !boutiqueId || items.length === 0) return;
-    const finalizedItems = materializeCustomProducts();
-    if (!finalizedItems) return;
     const createdOrder = createPurchaseOrder({
       supplierId,
       boutiqueId,
       expectedDate,
-      items: finalizedItems,
+      items,
       notes: notes.trim() || undefined,
       initialStatus,
       initialAmountPaid: paidImmediately ? totalTTC : 0,
@@ -375,13 +253,11 @@ export const PurchaseOrderModal: React.FC<PurchaseOrderModalProps> = ({
 
   const handleSaveEdit = () => {
     if (!order || !supplierId || !boutiqueId || items.length === 0) return;
-    const finalizedItems = materializeCustomProducts();
-    if (!finalizedItems) return;
     updatePurchaseOrder(order.id, {
       supplierId,
       boutiqueId,
       expectedDate,
-      items: finalizedItems,
+      items,
       notes: notes.trim() || undefined,
     });
     onClose();
@@ -533,243 +409,98 @@ export const PurchaseOrderModal: React.FC<PurchaseOrderModalProps> = ({
                     <span>Charger {lowStockProducts.length} article(s) sous seuil</span>
                   </button>
                 )}
-
-                <button
-                  type="button"
-                  onClick={() => setShowCustomForm(!showCustomForm)}
-                  className={`flex items-center gap-1.5 px-2.5 py-1 border rounded-md font-semibold transition-colors whitespace-nowrap ${
-                    showCustomForm
-                      ? 'bg-emerald-500 text-slate-950 border-emerald-400'
-                      : 'bg-slate-900 hover:bg-slate-800 border-white/15 text-emerald-400'
-                  }`}
-                >
-                  <PackagePlus className="w-3.5 h-3.5" />
-                  <span>Nouveau produit hors catalogue</span>
-                </button>
               </div>
             </div>
 
-            {showCustomForm ? (
-              <form
-                onSubmit={handleAddCustomProduct}
-                className="p-3 bg-slate-900 border border-white/15 rounded-lg space-y-3"
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="relative flex-1 min-w-[200px]">
+                <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                <input
+                  type="text"
+                  value={productSearch}
+                  onChange={(e) => setProductSearch(e.target.value)}
+                  onKeyDown={handleProductSearchKeyDown}
+                  placeholder="Rechercher par référence (ex: REF-0001), nom, SKU ou code-barres (Entrée pour ajouter)..."
+                  className="w-full pl-8 pr-3 py-1.5 bg-slate-900 border border-white/15 rounded-lg text-xs text-white placeholder-slate-500 focus:outline-none focus:border-emerald-500"
+                />
+              </div>
+              <select
+                value={categoryFilter}
+                onChange={(e) => setCategoryFilter(e.target.value)}
+                className="px-3 py-1.5 bg-slate-900 border border-white/15 rounded-lg text-xs text-white focus:outline-none focus:border-emerald-500"
               >
-                <div className="grid grid-cols-1 sm:grid-cols-4 gap-2.5">
-                  <div>
-                    <label className="block text-[11px] text-slate-400 mb-1">
-                      Référence produit *
-                    </label>
-                    <input
-                      type="text"
-                      required
-                      value={customReference}
-                      onChange={(e) => setCustomReference(e.target.value)}
-                      placeholder="Ex: REF-0015"
-                      className="w-full px-3 py-1.5 bg-slate-950 border border-white/15 rounded-md font-mono font-bold text-orange-300 focus:outline-none focus:border-orange-500"
-                    />
-                  </div>
-                  <div className="sm:col-span-2">
-                    <label className="block text-[11px] text-slate-400 mb-1">
-                      Nom du nouveau produit *
-                    </label>
-                    <input
-                      type="text"
-                      required
-                      value={customName}
-                      onChange={(e) => setCustomName(e.target.value)}
-                      placeholder="Ex: Riz Parfumé 25kg"
-                      className="w-full px-3 py-1.5 bg-slate-950 border border-white/15 rounded-md text-white focus:outline-none focus:border-emerald-500"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-[11px] text-slate-400 mb-1">Catégorie</label>
-                    <select
-                      value={customCategory}
-                      onChange={(e) => setCustomCategory(e.target.value as ProductCategory)}
-                      className="w-full px-2.5 py-1.5 bg-slate-950 border border-white/15 rounded-md text-white focus:outline-none focus:border-emerald-500"
-                    >
-                      {CATEGORIES.map((c) => (
-                        <option key={c} value={c}>
-                          {c}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                </div>
+                <option value="all">Toutes les catégories</option>
+                {availableCategories.map((c) => (
+                  <option key={c} value={c}>
+                    {c}
+                  </option>
+                ))}
+              </select>
+            </div>
 
-                <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5">
+            <div className="max-h-40 overflow-y-auto divide-y divide-white/5 border border-white/10 rounded-lg bg-slate-900/70">
+              {filteredCatalogProducts.length === 0 ? (
+                <div className="p-4 text-center text-slate-400 space-y-2">
                   <div>
-                    <label className="block text-[11px] text-slate-400 mb-1">Unité</label>
-                    <select
-                      value={customUnit}
-                      onChange={(e) =>
-                        setCustomUnit(
-                          e.target.value as
-                            | 'pièce'
-                            | 'carton'
-                            | 'kg'
-                            | 'litre'
-                            | 'paquet'
-                            | 'boîte'
-                        )
-                      }
-                      className="w-full px-2.5 py-1.5 bg-slate-950 border border-white/15 rounded-md text-white"
-                    >
-                      {UNITS.map((u) => (
-                        <option key={u} value={u}>
-                          {u}
-                        </option>
-                      ))}
-                    </select>
+                    Aucun article trouvé dans le catalogue. Créez d&apos;abord vos produits manuellement dans la gestion des stocks.
                   </div>
-                  <div>
-                    <label className="block text-[11px] text-slate-400 mb-1">Qté *</label>
-                    <input
-                      type="number"
-                      min={1}
-                      required
-                      value={customQty}
-                      onChange={(e) => setCustomQty(Number(e.target.value) || 1)}
-                      className="w-full px-2.5 py-1.5 bg-slate-950 border border-white/15 rounded-md font-mono font-bold text-white"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-[11px] text-slate-400 mb-1">Prix Achat HT *</label>
-                    <input
-                      type="number"
-                      min={0}
-                      required
-                      value={customPurchasePrice}
-                      onChange={(e) => {
-                        const val = Number(e.target.value) || 0;
-                        setCustomPurchasePrice(val);
-                        setCustomSellingPrice(Math.round(val * 1.3));
-                      }}
-                      className="w-full px-2.5 py-1.5 bg-slate-950 border border-white/15 rounded-md font-mono text-white"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-[11px] text-slate-400 mb-1">Prix Vente TTC</label>
-                    <input
-                      type="number"
-                      min={0}
-                      value={customSellingPrice}
-                      onChange={(e) => setCustomSellingPrice(Number(e.target.value) || 0)}
-                      className="w-full px-2.5 py-1.5 bg-slate-950 border border-white/15 rounded-md font-mono text-white"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-[11px] text-slate-400 mb-1">TVA (%)</label>
-                    <select
-                      value={customVatRate}
-                      onChange={(e) => setCustomVatRate(Number(e.target.value))}
-                      className="w-full px-2.5 py-1.5 bg-slate-950 border border-white/15 rounded-md font-mono text-white"
-                    >
-                      <option value={18}>18%</option>
-                      <option value={20}>20%</option>
-                      <option value={0}>0%</option>
-                    </select>
-                  </div>
-                </div>
-
-                <div className="flex items-center justify-end gap-2 pt-1">
                   <button
                     type="button"
-                    onClick={() => setShowCustomForm(false)}
-                    className="px-3 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-md font-medium"
+                    onClick={() => {
+                      onClose();
+                      setActiveTab('stock');
+                    }}
+                    className="inline-flex items-center gap-1.5 px-3 py-1 rounded-md bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/30 text-emerald-300 font-semibold transition-colors"
                   >
-                    Annuler
-                  </button>
-                  <button
-                    type="submit"
-                    className="flex items-center gap-1.5 px-3.5 py-1.5 bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold rounded-md"
-                  >
-                    <Plus className="w-3.5 h-3.5" />
-                    <span>Ajouter au bordereau</span>
+                    Ouvrir Stocks &amp; Entrepôts
                   </button>
                 </div>
-              </form>
-            ) : (
-              <>
-                <div className="flex flex-wrap items-center gap-2">
-                  <div className="relative flex-1 min-w-[200px]">
-                    <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-                    <input
-                      type="text"
-                      value={productSearch}
-                      onChange={(e) => setProductSearch(e.target.value)}
-                      onKeyDown={handleProductSearchKeyDown}
-                      placeholder="Rechercher par référence (ex: REF-0001), nom, SKU ou code-barres (Entrée pour ajouter)..."
-                      className="w-full pl-8 pr-3 py-1.5 bg-slate-900 border border-white/15 rounded-lg text-xs text-white placeholder-slate-500 focus:outline-none focus:border-emerald-500"
-                    />
-                  </div>
-                  <select
-                    value={categoryFilter}
-                    onChange={(e) => setCategoryFilter(e.target.value)}
-                    className="px-3 py-1.5 bg-slate-900 border border-white/15 rounded-lg text-xs text-white focus:outline-none focus:border-emerald-500"
-                  >
-                    <option value="all">Toutes les catégories</option>
-                    {CATEGORIES.map((c) => (
-                      <option key={c} value={c}>
-                        {c}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
-                <div className="max-h-40 overflow-y-auto divide-y divide-white/5 border border-white/10 rounded-lg bg-slate-900/70">
-                  {filteredCatalogProducts.length === 0 ? (
-                    <div className="p-4 text-center text-slate-500">
-                      Aucun article trouvé. Cliquez sur « Nouveau produit hors catalogue » pour créer un article.
-                    </div>
-                  ) : (
-                    filteredCatalogProducts.map((p) => {
-                      const stockQty = getProductStockInBoutique(p.id, boutiqueId);
-                      const inOrder = items.find((i) => i.productId === p.id);
-                      const isLow = stockQty <= p.minThreshold;
-                      return (
-                        <div
-                          key={p.id}
-                          className="px-3 py-2 flex items-center justify-between gap-3 hover:bg-slate-800/40 transition-colors"
-                        >
-                          <div className="min-w-0 flex-1">
-                            <div className="flex items-center gap-2">
-                              <span className="px-1.5 py-0.5 rounded bg-orange-500/15 border border-orange-500/30 text-[10px] font-mono font-bold text-orange-400 shrink-0">
-                                {getProductDisplayRef(p)}
-                              </span>
-                              <span className="font-medium text-white truncate">{p.name}</span>
-                            </div>
-                            <div className="text-[11px] text-slate-400 flex flex-wrap items-center gap-2 font-mono mt-0.5">
-                              <span>{p.sku}</span>
-                              <span>·</span>
-                              <span className={isLow ? 'text-amber-400 font-semibold' : ''}>
-                                Stock: {stockQty} {p.unit}
-                              </span>
-                              <span>·</span>
-                              <span className="text-slate-300">
-                                PA HT: {formatMoney(p.purchasePrice)}
-                              </span>
-                            </div>
-                          </div>
-                          <button
-                            type="button"
-                            onClick={() => handleAddCatalogProduct(p.id)}
-                            className={`flex items-center gap-1 px-2.5 py-1 rounded-md text-[11px] font-semibold transition-colors whitespace-nowrap shrink-0 ${
-                              inOrder
-                                ? 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 hover:bg-emerald-500/25'
-                                : 'bg-slate-950 hover:bg-emerald-500 hover:text-slate-950 text-slate-200 border border-white/15'
-                            }`}
-                          >
-                            <Plus className="w-3 h-3" />
-                            <span>{inOrder ? `Ajouté (${inOrder.quantity}) +1` : 'Ajouter'}</span>
-                          </button>
+              ) : (
+                filteredCatalogProducts.map((p) => {
+                  const stockQty = getProductStockInBoutique(p.id, boutiqueId);
+                  const inOrder = items.find((i) => i.productId === p.id);
+                  const isLow = stockQty <= p.minThreshold;
+                  return (
+                    <div
+                      key={p.id}
+                      className="px-3 py-2 flex items-center justify-between gap-3 hover:bg-slate-800/40 transition-colors"
+                    >
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-2">
+                          <span className="px-1.5 py-0.5 rounded bg-orange-500/15 border border-orange-500/30 text-[10px] font-mono font-bold text-orange-400 shrink-0">
+                            {getProductDisplayRef(p)}
+                          </span>
+                          <span className="font-medium text-white truncate">{p.name}</span>
                         </div>
-                      );
-                    })
-                  )}
-                </div>
-              </>
-            )}
+                        <div className="text-[11px] text-slate-400 flex flex-wrap items-center gap-2 font-mono mt-0.5">
+                          <span>{p.sku}</span>
+                          <span>·</span>
+                          <span className={isLow ? 'text-amber-400 font-semibold' : ''}>
+                            Stock: {stockQty} {p.unit}
+                          </span>
+                          <span>·</span>
+                          <span className="text-slate-300">
+                            PA HT: {formatMoney(p.purchasePrice)}
+                          </span>
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => handleAddCatalogProduct(p.id)}
+                        className={`flex items-center gap-1 px-2.5 py-1 rounded-md text-[11px] font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                          inOrder
+                            ? 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 hover:bg-emerald-500/25'
+                            : 'bg-slate-950 hover:bg-emerald-500 hover:text-slate-950 text-slate-200 border border-white/15'
+                        }`}
+                      >
+                        <Plus className="w-3 h-3" />
+                        <span>{inOrder ? `Ajouté (${inOrder.quantity}) +1` : 'Ajouter'}</span>
+                      </button>
+                    </div>
+                  );
+                })
+              )}
+            </div>
           </div>
 
           {/* Numbered Bordereau Lines Table */}
@@ -795,7 +526,7 @@ export const PurchaseOrderModal: React.FC<PurchaseOrderModalProps> = ({
                   Aucune ligne enregistrée dans ce bordereau d&apos;achat.
                 </div>
                 <p className="text-[11px] text-slate-500">
-                  Ajoutez des articles depuis le catalogue ci-dessus ou créez un produit hors catalogue.
+                  Sélectionnez vos articles existants depuis le catalogue ci-dessus.
                 </p>
                 {isEditing && (
                   <div className="pt-1">
@@ -826,39 +557,24 @@ export const PurchaseOrderModal: React.FC<PurchaseOrderModalProps> = ({
                   </thead>
                   <tbody className="divide-y divide-white/5">
                     {items.map((item, idx) => {
-                      const isCustom = item.productId.startsWith('custom-');
-                      const currentStock = isCustom
-                        ? 0
-                        : getProductStockInBoutique(item.productId, boutiqueId);
+                      const currentStock = getProductStockInBoutique(item.productId, boutiqueId);
                       return (
                         <tr key={`${item.productId}-${idx}`} className="hover:bg-slate-800/30">
                           <td className="py-2 px-3 text-center font-mono text-slate-400">
                             {idx + 1}
                           </td>
                           <td className="py-2 px-3">
-                            {isCustom ? (
-                              <div>
-                                <div className="font-semibold text-emerald-300">
-                                  {item.productName}
-                                </div>
-                                <div className="text-[10px] font-mono text-slate-400">
-                                  Nouvel article · {item.productReference ? `${item.productReference} · ` : ''}
-                                  {item.sku} · {item.unit}
-                                </div>
-                              </div>
-                            ) : (
-                              <select
-                                value={item.productId}
-                                onChange={(e) => handleProductChange(idx, e.target.value)}
-                                className="w-full px-2.5 py-1.5 bg-slate-900 border border-white/15 rounded text-white focus:outline-none focus:border-emerald-500"
-                              >
-                                {products.map((p) => (
-                                  <option key={p.id} value={p.id}>
-                                    [{getProductDisplayRef(p)}] {p.name} ({p.sku})
-                                  </option>
-                                ))}
-                              </select>
-                            )}
+                            <select
+                              value={item.productId}
+                              onChange={(e) => handleProductChange(idx, e.target.value)}
+                              className="w-full px-2.5 py-1.5 bg-slate-900 border border-white/15 rounded text-white focus:outline-none focus:border-emerald-500"
+                            >
+                              {products.map((p) => (
+                                <option key={p.id} value={p.id}>
+                                  [{getProductDisplayRef(p)}] {p.name} ({p.sku})
+                                </option>
+                              ))}
+                            </select>
                           </td>
                           <td className="py-2 px-2 text-center font-mono tabular-nums text-slate-400">
                             {currentStock} {item.unit}

@@ -66,6 +66,7 @@ export const StockScreen: React.FC = () => {
     transferNotes,
     stockMovements,
     inventoryHistory,
+    productCategories,
   } = useApp();
 
   // Search & Filters (Catalog)
@@ -100,6 +101,14 @@ export const StockScreen: React.FC = () => {
   const activeBoutique = boutiques.find((b) => b.id === selectedBoutiqueId);
   const boutiqueLabel =
     selectedBoutiqueId === 'all' ? 'Tout le Réseau (Toutes Boutiques)' : activeBoutique?.name;
+
+  const availableCategories = useMemo(
+    () =>
+      Array.from(
+        new Set([...productCategories, ...products.map((p) => p.category).filter(Boolean)])
+      ),
+    [productCategories, products]
+  );
 
   // Filtered products list
   const filteredProducts = products.filter((p) => {
@@ -425,12 +434,11 @@ export const StockScreen: React.FC = () => {
                 className="px-3 py-1.5 bg-slate-950 border border-white/15 rounded-lg text-xs text-white focus:outline-none focus:border-emerald-500"
               >
                 <option value="all">Toutes les catégories</option>
-                <option value="Alimentation & Épicerie">Alimentation &amp; Épicerie</option>
-                <option value="Boissons & Frais">Boissons &amp; Frais</option>
-                <option value="Hygiène & Entretien">Hygiène &amp; Entretien</option>
-                <option value="Mode & Textile">Mode &amp; Textile</option>
-                <option value="Quincaillerie & Brico">Quincaillerie &amp; Brico</option>
-                <option value="Électronique & Divers">Électronique &amp; Divers</option>
+                {availableCategories.map((cat) => (
+                  <option key={cat} value={cat}>
+                    {cat}
+                  </option>
+                ))}
               </select>
 
               <div className="flex items-center bg-slate-950 p-0.5 rounded-lg border border-white/15 text-xs">

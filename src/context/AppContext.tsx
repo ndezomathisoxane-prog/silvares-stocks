@@ -13,6 +13,7 @@ import {
   InventorySession,
   Organization,
   Product,
+  ProductCategory,
   PurchaseItem,
   PurchaseOrder,
   PurchaseOrderStatus,
@@ -28,16 +29,9 @@ import {
 } from '../types';
 import {
   DEFAULT_HOLD_INVOICE_SETTINGS,
+  DEFAULT_PRODUCT_CATEGORIES,
   INITIAL_BOUTIQUES,
-  INITIAL_CUSTOMERS,
-  INITIAL_EXPENSES,
   INITIAL_ORGANIZATION,
-  INITIAL_PRODUCTS,
-  INITIAL_PURCHASE_ORDERS,
-  INITIAL_SALES,
-  INITIAL_SALES_REP_GOALS,
-  INITIAL_SHIFT_CLOSURES,
-  INITIAL_SUPPLIERS,
   INITIAL_USERS,
 } from '../data/initialData';
 import { useAuth } from './AuthContext';
@@ -140,6 +134,10 @@ interface AppContextType {
   openAdminSection: (sub: AdminSubTab) => void;
 
   // Products & Stock
+  productCategories: ProductCategory[];
+  addProductCategory: (name: string) => { ok: boolean; error?: string };
+  renameProductCategory: (oldName: string, newName: string) => { ok: boolean; error?: string };
+  deleteProductCategory: (name: string) => { ok: boolean; error?: string };
   products: Product[];
   addProduct: (product: Omit<Product, 'id'>) => Product | null;
   updateProduct: (product: Product) => void;
@@ -298,6 +296,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           ...DEFAULT_HOLD_INVOICE_SETTINGS,
           ...(parsed.holdInvoiceSettings || {}),
         },
+        productCategories: Array.isArray(parsed.productCategories)
+          ? parsed.productCategories
+          : DEFAULT_PRODUCT_CATEGORIES,
       };
     }
     return INITIAL_ORGANIZATION;
@@ -348,39 +349,39 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [products, setProducts] = useState<Product[]>(() => {
     const saved = localStorage.getItem(`${STORAGE_KEY_PREFIX}products`);
     if (!saved) {
-      return ensureProductsHaveReferences(INITIAL_PRODUCTS).products;
+      return [];
     }
     try {
       const parsed = JSON.parse(saved) as Product[];
-      return ensureProductsHaveReferences(parsed).products;
+      return Array.isArray(parsed) ? ensureProductsHaveReferences(parsed).products : [];
     } catch {
-      return ensureProductsHaveReferences(INITIAL_PRODUCTS).products;
+      return [];
     }
   });
 
   const [sales, setSales] = useState<Sale[]>(() => {
     const saved = localStorage.getItem(`${STORAGE_KEY_PREFIX}sales`);
-    return saved ? JSON.parse(saved) : INITIAL_SALES;
+    return saved ? JSON.parse(saved) : [];
   });
 
   const [expenses, setExpenses] = useState<Expense[]>(() => {
     const saved = localStorage.getItem(`${STORAGE_KEY_PREFIX}expenses`);
-    return saved ? JSON.parse(saved) : INITIAL_EXPENSES;
+    return saved ? JSON.parse(saved) : [];
   });
 
   const [customers, setCustomers] = useState<Customer[]>(() => {
     const saved = localStorage.getItem(`${STORAGE_KEY_PREFIX}customers`);
-    return saved ? JSON.parse(saved) : INITIAL_CUSTOMERS;
+    return saved ? JSON.parse(saved) : [];
   });
 
   const [shiftClosures, setShiftClosures] = useState<ShiftClosure[]>(() => {
     const saved = localStorage.getItem(`${STORAGE_KEY_PREFIX}shift_closures`);
-    return saved ? JSON.parse(saved) : INITIAL_SHIFT_CLOSURES;
+    return saved ? JSON.parse(saved) : [];
   });
 
   const [salesRepGoals, setSalesRepGoals] = useState<SalesRepGoal[]>(() => {
     const saved = localStorage.getItem(`${STORAGE_KEY_PREFIX}sales_rep_goals`);
-    return saved ? JSON.parse(saved) : INITIAL_SALES_REP_GOALS;
+    return saved ? JSON.parse(saved) : [];
   });
 
   const [transferNotes, setTransferNotes] = useState<TransferNote[]>(() => {
@@ -400,12 +401,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const [suppliers, setSuppliers] = useState<Supplier[]>(() => {
     const saved = localStorage.getItem(`${STORAGE_KEY_PREFIX}suppliers`);
-    return saved ? JSON.parse(saved) : INITIAL_SUPPLIERS;
+    return saved ? JSON.parse(saved) : [];
   });
 
   const [purchaseOrders, setPurchaseOrders] = useState<PurchaseOrder[]>(() => {
     const saved = localStorage.getItem(`${STORAGE_KEY_PREFIX}purchase_orders`);
-    return saved ? JSON.parse(saved) : INITIAL_PURCHASE_ORDERS;
+    return saved ? JSON.parse(saved) : [];
   });
 
   const [heldInvoices, setHeldInvoices] = useState<HeldInvoice[]>(() => {
@@ -629,6 +630,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           sessionTimeoutMinutes: 480,
         },
         holdInvoiceSettings: DEFAULT_HOLD_INVOICE_SETTINGS,
+        productCategories: DEFAULT_PRODUCT_CATEGORIES,
         createdAt: new Date().toISOString(),
       };
 
@@ -699,6 +701,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           sessionTimeoutMinutes: 480,
         },
         holdInvoiceSettings: DEFAULT_HOLD_INVOICE_SETTINGS,
+        productCategories: DEFAULT_PRODUCT_CATEGORIES,
         createdAt: new Date().toISOString(),
       };
       setOrganization(nextOrg);
@@ -807,6 +810,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         sessionTimeoutMinutes: 480,
       },
       holdInvoiceSettings: DEFAULT_HOLD_INVOICE_SETTINGS,
+      productCategories: DEFAULT_PRODUCT_CATEGORIES,
       createdAt: new Date().toISOString(),
     };
 
@@ -842,17 +846,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setCurrentUserId(adminUserId);
     setIsAuthenticated(true);
 
-    if (payload.includeSampleCatalog) {
-      const remappedProducts = INITIAL_PRODUCTS.slice(0, 8).map((p) => ({
-        ...p,
-        vatRate: payload.defaultVatRate,
-        stocks: [{ boutiqueId: firstBoutiqueId, quantity: p.stocks[0]?.quantity ?? 15 }],
-      }));
-      clearOperationalDemoData(true);
-      setProducts(remappedProducts);
-    } else {
-      clearOperationalDemoData(false);
-    }
+    // Création d'organisation : aucune génération automatique ou aléatoire de produits
+    clearOperationalDemoData(false);
     setActiveTab('pos');
   };
 
@@ -1128,8 +1123,92 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return item ? item.quantity : 0;
   };
 
-  // Product CRUD
+  const productCategories: ProductCategory[] = React.useMemo(() => {
+    const base =
+      organization.productCategories !== undefined
+        ? organization.productCategories
+        : DEFAULT_PRODUCT_CATEGORIES;
+    const seen = new Set<string>();
+    const list: string[] = [];
+    for (const raw of base) {
+      const trimmed = raw.trim();
+      if (!trimmed) continue;
+      const key = trimmed.toLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      list.push(trimmed);
+    }
+    return list;
+  }, [organization.productCategories]);
+
+  const addProductCategory = (name: string): { ok: boolean; error?: string } => {
+    const trimmed = name.trim();
+    if (!trimmed) {
+      return { ok: false, error: 'Saisissez un nom de catégorie valide.' };
+    }
+    if (trimmed.length > 80) {
+      return { ok: false, error: 'Le nom de la catégorie ne doit pas dépasser 80 caractères.' };
+    }
+    const exists = productCategories.some((c) => c.toLowerCase() === trimmed.toLowerCase());
+    if (exists) {
+      return { ok: false, error: `La catégorie « ${trimmed} » existe déjà.` };
+    }
+    setOrganization((prev) => ({
+      ...prev,
+      productCategories: [...productCategories, trimmed],
+    }));
+    return { ok: true };
+  };
+
+  const renameProductCategory = (
+    oldName: string,
+    newName: string
+  ): { ok: boolean; error?: string } => {
+    const trimmed = newName.trim();
+    if (!trimmed) {
+      return { ok: false, error: 'Le nouveau nom de catégorie ne peut pas être vide.' };
+    }
+    if (trimmed.length > 80) {
+      return { ok: false, error: 'Le nom de la catégorie ne doit pas dépasser 80 caractères.' };
+    }
+    const duplicate = productCategories.some(
+      (c) => c !== oldName && c.toLowerCase() === trimmed.toLowerCase()
+    );
+    if (duplicate) {
+      return { ok: false, error: `La catégorie « ${trimmed} » existe déjà.` };
+    }
+    setOrganization((prev) => ({
+      ...prev,
+      productCategories: productCategories.map((c) => (c === oldName ? trimmed : c)),
+    }));
+    setProducts((prev) =>
+      prev.map((p) => (p.category === oldName ? { ...p, category: trimmed } : p))
+    );
+    return { ok: true };
+  };
+
+  const deleteProductCategory = (name: string): { ok: boolean; error?: string } => {
+    const usedCount = products.filter((p) => p.category === name).length;
+    if (usedCount > 0) {
+      return {
+        ok: false,
+        error: `Impossible de supprimer « ${name} » : ${usedCount} produit(s) utilisent cette catégorie.`,
+      };
+    }
+    setOrganization((prev) => ({
+      ...prev,
+      productCategories: productCategories.filter((c) => c !== name),
+    }));
+    return { ok: true };
+  };
+
+  // Product CRUD (création strictement manuelle uniquement)
   const addProduct = (data: Omit<Product, 'id'>): Product | null => {
+    const cleanName = data.name?.trim();
+    const cleanCategory = data.category?.trim();
+    if (!cleanName || !cleanCategory) {
+      return null;
+    }
     if (!subscription.consumeOperation('PRODUCT_CREATE')) {
       return null;
     }
@@ -1137,8 +1216,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       data.reference?.trim() || generateNextProductReference(products);
     const newProduct: Product = {
       ...data,
+      name: cleanName,
+      category: cleanCategory,
       reference: resolvedReference,
-      id: `p-${Date.now()}`,
+      id: `p-${Date.now()}-${products.length + 1}`,
     };
     setProducts((prev) => [newProduct, ...prev]);
 
@@ -2461,6 +2542,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         ...DEFAULT_HOLD_INVOICE_SETTINGS,
         ...(restoredOrg.holdInvoiceSettings || {}),
       },
+      productCategories: Array.isArray(restoredOrg.productCategories)
+        ? restoredOrg.productCategories
+        : DEFAULT_PRODUCT_CATEGORIES,
     });
     setBoutiques(snap.boutiques as Boutique[]);
     setProducts(ensureProductsHaveReferences(snap.products as Product[]).products);
@@ -2523,17 +2607,17 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       setCurrentUserId('');
     }
     setSelectedBoutiqueId('b1');
-    setProducts(INITIAL_PRODUCTS);
-    setSales(INITIAL_SALES);
-    setExpenses(INITIAL_EXPENSES);
-    setCustomers(INITIAL_CUSTOMERS);
-    setShiftClosures(INITIAL_SHIFT_CLOSURES);
-    setSalesRepGoals(INITIAL_SALES_REP_GOALS);
+    setProducts([]);
+    setSales([]);
+    setExpenses([]);
+    setCustomers([]);
+    setShiftClosures([]);
+    setSalesRepGoals([]);
     setTransferNotes([]);
     setStockMovements([]);
     setInventoryHistory([]);
-    setSuppliers(INITIAL_SUPPLIERS);
-    setPurchaseOrders(INITIAL_PURCHASE_ORDERS);
+    setSuppliers([]);
+    setPurchaseOrders([]);
     setHeldInvoices([]);
   };
 
@@ -2570,6 +2654,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         adminSubTab,
         setAdminSubTab,
         openAdminSection,
+        productCategories,
+        addProductCategory,
+        renameProductCategory,
+        deleteProductCategory,
         products,
         addProduct,
         updateProduct,

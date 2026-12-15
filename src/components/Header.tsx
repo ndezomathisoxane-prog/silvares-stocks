@@ -472,7 +472,7 @@ export const Header: React.FC = () => {
           <div className="bg-slate-900 border border-slate-800 rounded-xl p-6 max-w-md w-full shadow-2xl">
             <h3 className="text-base font-bold text-white mb-2">Réinitialiser les données ?</h3>
             <p className="text-xs text-slate-300 mb-6 leading-relaxed">
-              Cela va remettre l’organisation, les profils utilisateurs, les stocks, les ventes et les dépenses à leur état de démonstration initial.
+              Cela va remettre à zéro le catalogue produits, les stocks, les ventes et les dépenses de l’organisation (aucun produit de démonstration ne sera recréé automatiquement).
             </p>
             <div className="flex items-center justify-end gap-3">
               <button

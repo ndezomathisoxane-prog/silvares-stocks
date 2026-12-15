@@ -50,6 +50,7 @@ export interface Organization {
     sessionTimeoutMinutes: number;
   };
   holdInvoiceSettings?: HoldInvoiceSettings;
+  productCategories?: ProductCategory[];
   createdAt: string;
 }
 
@@ -105,13 +106,7 @@ export interface Boutique {
   isDepot?: boolean;
 }
 
-export type ProductCategory = 
-  | 'Alimentation & Épicerie'
-  | 'Boissons & Frais'
-  | 'Hygiène & Entretien'
-  | 'Mode & Textile'
-  | 'Quincaillerie & Brico'
-  | 'Électronique & Divers';
+export type ProductCategory = string;
 
 export interface ProductStock {
   boutiqueId: string;

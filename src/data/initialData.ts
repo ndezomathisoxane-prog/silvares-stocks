@@ -21,6 +21,15 @@ export const DEFAULT_HOLD_INVOICE_SETTINGS: HoldInvoiceSettings = {
   reserveStockOnHold: false,
 };
 
+export const DEFAULT_PRODUCT_CATEGORIES: string[] = [
+  'Alimentation & Épicerie',
+  'Boissons & Frais',
+  'Hygiène & Entretien',
+  'Mode & Textile',
+  'Quincaillerie & Brico',
+  'Électronique & Divers',
+];
+
 export const INITIAL_ORGANIZATION: Organization = {
   id: 'org-silvares-01',
   name: 'Silvares Distribution SARL',
@@ -48,6 +57,7 @@ export const INITIAL_ORGANIZATION: Organization = {
     sessionTimeoutMinutes: 480,
   },
   holdInvoiceSettings: DEFAULT_HOLD_INVOICE_SETTINGS,
+  productCategories: DEFAULT_PRODUCT_CATEGORIES,
   createdAt: '2026-01-15T09:00:00Z',
 };
 

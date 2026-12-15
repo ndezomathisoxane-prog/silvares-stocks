@@ -10,7 +10,22 @@ interface ProductModalProps {
 }
 
 export const ProductModal: React.FC<ProductModalProps> = ({ product, onClose }) => {
-  const { products, addProduct, updateProduct, boutiques, formatMoney } = useApp();
+  const {
+    products,
+    productCategories,
+    addProduct,
+    updateProduct,
+    boutiques,
+    formatMoney,
+    openAdminSection,
+  } = useApp();
+
+  const availableCategories = React.useMemo(() => {
+    if (product?.category && !productCategories.includes(product.category)) {
+      return [product.category, ...productCategories];
+    }
+    return productCategories;
+  }, [product, productCategories]);
 
   const [name, setName] = useState(product?.name || '');
   const [reference, setReference] = useState(
@@ -19,7 +34,7 @@ export const ProductModal: React.FC<ProductModalProps> = ({ product, onClose }) 
   const [sku, setSku] = useState(product?.sku || '');
   const [barcode, setBarcode] = useState(product?.barcode || '');
   const [category, setCategory] = useState<ProductCategory>(
-    product?.category || 'Alimentation & Épicerie'
+    product?.category || availableCategories[0] || ''
   );
   const [unit, setUnit] = useState<Product['unit']>(product?.unit || 'pièce');
   const [purchasePrice, setPurchasePrice] = useState<number>(product?.purchasePrice || 1000);
@@ -79,16 +94,12 @@ export const ProductModal: React.FC<ProductModalProps> = ({ product, onClose }) 
     setReference(generateNextProductReference(products));
   };
 
-  const handleGenerateBarcode = () => {
-    const random12 = '6044' + Math.floor(10000000 + Math.random() * 90000000).toString();
-    setBarcode(random12);
-  };
-
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!name.trim()) return;
+    if (!name.trim() || !category.trim()) return;
 
     const resolvedRef = reference.trim() || generateNextProductReference(products);
+    const resolvedSku = sku.trim() || resolvedRef;
     const stockArray = Object.entries(stocks).map(([boutiqueId, quantity]) => ({
       boutiqueId,
       quantity: Number(quantity) || 0,
@@ -99,9 +110,9 @@ export const ProductModal: React.FC<ProductModalProps> = ({ product, onClose }) 
         ...product,
         name: name.trim(),
         reference: resolvedRef,
-        sku: sku.trim() || `SKU-${Date.now().toString().slice(-5)}`,
-        barcode: barcode.trim() || `6044${Date.now().toString().slice(-8)}`,
-        category,
+        sku: resolvedSku,
+        barcode: barcode.trim(),
+        category: category.trim(),
         unit,
         purchasePrice: Number(purchasePrice) || 0,
         sellingPrice: Number(sellingPrice) || 0,
@@ -115,9 +126,9 @@ export const ProductModal: React.FC<ProductModalProps> = ({ product, onClose }) 
       const created = addProduct({
         name: name.trim(),
         reference: resolvedRef,
-        sku: sku.trim() || `SKU-${Date.now().toString().slice(-5)}`,
-        barcode: barcode.trim() || `6044${Date.now().toString().slice(-8)}`,
-        category,
+        sku: resolvedSku,
+        barcode: barcode.trim(),
+        category: category.trim(),
         unit,
         purchasePrice: Number(purchasePrice) || 0,
         sellingPrice: Number(sellingPrice) || 0,
@@ -171,20 +182,36 @@ export const ProductModal: React.FC<ProductModalProps> = ({ product, onClose }) 
 
             <div>
               <label className="block text-xs font-semibold text-slate-300 mb-1">
-                Catégorie :
+                Catégorie * :
               </label>
-              <select
-                value={category}
-                onChange={(e) => setCategory(e.target.value as ProductCategory)}
-                className="w-full px-3 py-2 bg-slate-800 border border-slate-700 rounded-lg text-xs text-white focus:outline-none focus:border-emerald-500"
-              >
-                <option value="Alimentation & Épicerie">Alimentation & Épicerie</option>
-                <option value="Boissons & Frais">Boissons & Frais</option>
-                <option value="Hygiène & Entretien">Hygiène & Entretien</option>
-                <option value="Mode & Textile">Mode & Textile</option>
-                <option value="Quincaillerie & Brico">Quincaillerie & Brico</option>
-                <option value="Électronique & Divers">Électronique & Divers</option>
-              </select>
+              {availableCategories.length === 0 ? (
+                <div className="p-2.5 bg-amber-950/30 border border-amber-500/40 rounded-lg text-[11px] text-amber-300 space-y-1.5">
+                  <p>Aucune catégorie configurée dans l’organisation.</p>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onClose();
+                      openAdminSection('organization');
+                    }}
+                    className="font-bold text-orange-400 hover:text-orange-300 underline"
+                  >
+                    Créer des catégories dans Organisation →
+                  </button>
+                </div>
+              ) : (
+                <select
+                  required
+                  value={category}
+                  onChange={(e) => setCategory(e.target.value as ProductCategory)}
+                  className="w-full px-3 py-2 bg-slate-800 border border-slate-700 rounded-lg text-xs text-white focus:outline-none focus:border-emerald-500"
+                >
+                  {availableCategories.map((cat) => (
+                    <option key={cat} value={cat}>
+                      {cat}
+                    </option>
+                  ))}
+                </select>
+              )}
             </div>
 
             <div>
@@ -253,24 +280,14 @@ export const ProductModal: React.FC<ProductModalProps> = ({ product, onClose }) 
             </div>
 
             <div>
-              <div className="flex items-center justify-between mb-1">
-                <label className="text-xs font-semibold text-slate-300">
-                  Code-barres EAN / Douchette :
-                </label>
-                <button
-                  type="button"
-                  onClick={handleGenerateBarcode}
-                  className="text-[10px] text-emerald-400 hover:text-emerald-300 flex items-center gap-1 font-mono"
-                >
-                  <Sparkles className="w-3 h-3" />
-                  Générer code
-                </button>
-              </div>
+              <label className="block text-xs font-semibold text-slate-300 mb-1">
+                Code-barres EAN / Douchette (optionnel) :
+              </label>
               <input
                 type="text"
                 value={barcode}
                 onChange={(e) => setBarcode(e.target.value)}
-                placeholder="604400012301"
+                placeholder="Saisir ou scanner le code-barres"
                 className="w-full px-3 py-2 bg-slate-800 border border-slate-700 rounded-lg text-xs text-white font-mono"
               />
             </div>
@@ -490,7 +507,8 @@ export const ProductModal: React.FC<ProductModalProps> = ({ product, onClose }) 
             </button>
             <button
               type="submit"
-              className="px-5 py-2 text-xs font-bold text-slate-950 bg-emerald-500 hover:bg-emerald-400 rounded-lg transition-colors flex items-center gap-1.5 shadow-sm"
+              disabled={availableCategories.length === 0 || !category.trim()}
+              className="px-5 py-2 text-xs font-bold text-slate-950 bg-emerald-500 hover:bg-emerald-400 disabled:bg-slate-800 disabled:text-slate-500 disabled:cursor-not-allowed rounded-lg transition-colors flex items-center gap-1.5 shadow-sm"
             >
               <Check className="w-4 h-4" />
               <span>{product ? 'Mettre à jour le produit' : 'Enregistrer le produit'}</span>

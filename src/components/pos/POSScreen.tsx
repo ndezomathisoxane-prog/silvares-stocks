@@ -79,6 +79,7 @@ export const POSScreen: React.FC = () => {
     openAdminSection,
     setActiveTab,
     canAccessTab,
+    productCategories,
   } = useApp();
 
   const { token } = useAuth();
@@ -143,15 +144,14 @@ export const POSScreen: React.FC = () => {
     (h) => selectedBoutiqueId === 'all' || h.boutiqueId === selectedBoutiqueId
   );
 
-  // Categories list
-  const categories: ProductCategory[] = [
-    'Alimentation & Épicerie',
-    'Boissons & Frais',
-    'Hygiène & Entretien',
-    'Mode & Textile',
-    'Quincaillerie & Brico',
-    'Électronique & Divers',
-  ];
+  // Categories list (from organization settings + any existing product categories)
+  const categories: ProductCategory[] = useMemo(
+    () =>
+      Array.from(
+        new Set([...productCategories, ...products.map((p) => p.category).filter(Boolean)])
+      ),
+    [productCategories, products]
+  );
 
   // Filter products
   const filteredProducts = products.filter((p) => {
