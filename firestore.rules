@@ -128,13 +128,15 @@ service cloud.firestore {
           'minThreshold', 'stockTotal', 'createdAt', 'updatedAt'
         ]) &&
         data.keys().hasOnly([
-          'id', 'workspaceId', 'ownerId', 'sku', 'barcode', 'name',
+          'id', 'workspaceId', 'ownerId', 'reference', 'sku', 'barcode', 'name',
           'category', 'unit', 'purchasePrice', 'sellingPrice', 'vatRate',
-          'minThreshold', 'supplier', 'stockTotal', 'createdAt', 'updatedAt'
+          'minThreshold', 'supplier', 'stockTotal', 'stocksJson', 'deletedAt',
+          'createdAt', 'updatedAt'
         ]) &&
         isValidId(data.id) &&
         isValidId(data.workspaceId) &&
         isValidId(data.ownerId) &&
+        (!('reference' in data) || (data.reference is string && data.reference.size() <= 64)) &&
         data.sku is string && data.sku.size() >= 1 && data.sku.size() <= 64 &&
         (!('barcode' in data) || (data.barcode is string && data.barcode.size() <= 64)) &&
         data.name is string && data.name.size() >= 1 && data.name.size() <= 160 &&
@@ -146,6 +148,71 @@ service cloud.firestore {
         data.minThreshold is number && data.minThreshold >= 0 &&
         (!('supplier' in data) || (data.supplier is string && data.supplier.size() <= 120)) &&
         data.stockTotal is number &&
+        (!('stocksJson' in data) || (data.stocksJson is string && data.stocksJson.size() <= 2000)) &&
+        (!('deletedAt' in data) || data.deletedAt is timestamp) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidCustomerRecord(data) {
+      return data.keys().hasAll([
+          'id', 'workspaceId', 'ownerId', 'name', 'phone',
+          'currentDebt', 'maxCredit', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'workspaceId', 'ownerId', 'name', 'phone', 'email',
+          'currentDebt', 'maxCredit', 'deletedAt', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        isValidId(data.workspaceId) &&
+        isValidId(data.ownerId) &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 120 &&
+        data.phone is string && data.phone.size() <= 40 &&
+        (!('email' in data) || (data.email is string && data.email.size() <= 180)) &&
+        data.currentDebt is number && data.currentDebt >= 0 &&
+        data.maxCredit is number && data.maxCredit >= 0 &&
+        (!('deletedAt' in data) || data.deletedAt is timestamp) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidCategoryRecord(data) {
+      return data.keys().hasAll([
+          'id', 'workspaceId', 'ownerId', 'name', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'workspaceId', 'ownerId', 'name', 'deletedAt', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        isValidId(data.workspaceId) &&
+        isValidId(data.ownerId) &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 80 &&
+        (!('deletedAt' in data) || data.deletedAt is timestamp) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidSyncAlertRecord(data) {
+      return data.keys().hasAll([
+          'id', 'workspaceId', 'ownerId', 'type', 'message', 'statut',
+          'date', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'workspaceId', 'ownerId', 'type', 'produitId', 'produitNom',
+          'venteId', 'venteTicket', 'message', 'statut', 'date',
+          'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        isValidId(data.workspaceId) &&
+        isValidId(data.ownerId) &&
+        data.type in ['ECART_STOCK', 'ECART_PRIX', 'ERREUR_VALIDATION'] &&
+        (!('produitId' in data) || (data.produitId is string && data.produitId.size() <= 128)) &&
+        (!('produitNom' in data) || (data.produitNom is string && data.produitNom.size() <= 160)) &&
+        (!('venteId' in data) || (data.venteId is string && data.venteId.size() <= 128)) &&
+        (!('venteTicket' in data) || (data.venteTicket is string && data.venteTicket.size() <= 64)) &&
+        data.message is string && data.message.size() >= 1 && data.message.size() <= 400 &&
+        data.statut in ['NOUVELLE', 'RESOLUE', 'IGNOREE'] &&
+        data.date is string && data.date.size() >= 4 && data.date.size() <= 64 &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
     }
@@ -334,14 +401,92 @@ service cloud.firestore {
           incoming().createdAt == existing().createdAt &&
           incoming().updatedAt == request.time &&
           (
-            incoming().diff(existing()).affectedKeys().hasOnly(['stockTotal', 'updatedAt']) ||
+            incoming().diff(existing()).affectedKeys().hasOnly(['stockTotal', 'stocksJson', 'updatedAt']) ||
+            incoming().diff(existing()).affectedKeys().hasOnly(['deletedAt', 'updatedAt']) ||
             incoming().diff(existing()).affectedKeys().hasOnly([
-              'sku', 'barcode', 'name', 'category', 'unit',
+              'reference', 'sku', 'barcode', 'name', 'category', 'unit',
               'purchasePrice', 'sellingPrice', 'vatRate', 'minThreshold',
-              'supplier', 'stockTotal', 'updatedAt'
+              'supplier', 'stockTotal', 'stocksJson', 'deletedAt', 'updatedAt'
             ])
           );
         allow delete: if isValidId(orgId) && isValidId(productId) && (isWorkspaceOwner(orgId) || isAdmin());
+      }
+
+      match /customers/{customerId} {
+        allow get: if isValidId(orgId) && isValidId(customerId) && (isWorkspaceOwner(orgId) || isAdmin());
+        allow list: if isVerified() && resource.data.ownerId == request.auth.uid;
+        allow create: if isValidId(orgId) &&
+          isValidId(customerId) &&
+          isWorkspaceOwner(orgId) &&
+          isValidCustomerRecord(incoming()) &&
+          incoming().id == customerId &&
+          incoming().workspaceId == orgId &&
+          incoming().ownerId == request.auth.uid &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time;
+        allow update: if isValidCustomerRecord(incoming()) &&
+          isValidId(orgId) &&
+          isValidId(customerId) &&
+          (isWorkspaceOwner(orgId) || isAdmin()) &&
+          incoming().id == existing().id &&
+          incoming().workspaceId == existing().workspaceId &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'name', 'phone', 'email', 'currentDebt', 'maxCredit', 'deletedAt', 'updatedAt'
+          ]);
+        allow delete: if isValidId(orgId) && isValidId(customerId) && (isWorkspaceOwner(orgId) || isAdmin());
+      }
+
+      match /categories/{categoryId} {
+        allow get: if isValidId(orgId) && isValidId(categoryId) && (isWorkspaceOwner(orgId) || isAdmin());
+        allow list: if isVerified() && resource.data.ownerId == request.auth.uid;
+        allow create: if isValidId(orgId) &&
+          isValidId(categoryId) &&
+          isWorkspaceOwner(orgId) &&
+          isValidCategoryRecord(incoming()) &&
+          incoming().id == categoryId &&
+          incoming().workspaceId == orgId &&
+          incoming().ownerId == request.auth.uid &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time;
+        allow update: if isValidCategoryRecord(incoming()) &&
+          isValidId(orgId) &&
+          isValidId(categoryId) &&
+          (isWorkspaceOwner(orgId) || isAdmin()) &&
+          incoming().id == existing().id &&
+          incoming().workspaceId == existing().workspaceId &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['name', 'deletedAt', 'updatedAt']);
+        allow delete: if isValidId(orgId) && isValidId(categoryId) && (isWorkspaceOwner(orgId) || isAdmin());
+      }
+
+      match /alertes_sync/{alertId} {
+        allow get: if isValidId(orgId) && isValidId(alertId) && (isWorkspaceOwner(orgId) || isAdmin());
+        allow list: if isVerified() && resource.data.ownerId == request.auth.uid;
+        allow create: if isValidId(orgId) &&
+          isValidId(alertId) &&
+          isWorkspaceOwner(orgId) &&
+          isValidSyncAlertRecord(incoming()) &&
+          incoming().id == alertId &&
+          incoming().workspaceId == orgId &&
+          incoming().ownerId == request.auth.uid &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time;
+        allow update: if isValidSyncAlertRecord(incoming()) &&
+          isValidId(orgId) &&
+          isValidId(alertId) &&
+          (isWorkspaceOwner(orgId) || isAdmin()) &&
+          incoming().id == existing().id &&
+          incoming().workspaceId == existing().workspaceId &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['statut', 'message', 'updatedAt']);
+        allow delete: if isValidId(orgId) && isValidId(alertId) && (isWorkspaceOwner(orgId) || isAdmin());
       }
 
       match /sales/{saleId} {

@@ -15,6 +15,8 @@ import {
   fetchWorkspaceSubcollectionCounts,
   syncWorkspaceEntitiesToFirestore,
 } from '../../services/firestoreSyncService';
+import { synchroniser } from '../../services/offlineSyncService';
+import { useDexieSyncState } from '../../hooks/useDexieSyncState';
 import { GoogleSignInButton } from '../drive/GoogleSignInButton';
 import firebaseConfig from '../../../firebase-applet-config.json';
 
@@ -28,6 +30,7 @@ export const FirebaseSyncPanel: React.FC = () => {
     signInWithGoogle,
     signOutFirebase,
   } = useFirebase();
+  const dexieStats = useDexieSyncState();
 
   const [isConnecting, setIsConnecting] = useState(false);
   const [isSyncing, setIsSyncing] = useState(false);
@@ -90,18 +93,42 @@ export const FirebaseSyncPanel: React.FC = () => {
     setIsSyncing(true);
     setNotice(null);
     try {
+      const seqResult = await synchroniser(
+        {
+          uid: firebaseUser.uid,
+          organization,
+          boutiques,
+          products,
+          sales,
+          expenses,
+        },
+        { forceIgnoreBackoff: true }
+      );
+
+      if (seqResult.failed) {
+        const retrySec = Math.round(seqResult.retryDelayMs / 1000);
+        setNotice({
+          type: 'error',
+          text: `Échec lors de l'envoi séquentiel (${seqResult.syncedSalesCount} confirmée(s), ${seqResult.remainingPendingCount} restante(s)). Nouvelle tentative dans ${retrySec}s.`,
+        });
+        return;
+      }
+
       const result = await syncWorkspaceEntitiesToFirestore({
         uid: firebaseUser.uid,
         organization,
         boutiques,
         products,
-        sales,
+        sales: [],
         expenses,
       });
-      setRemoteCounts(result.syncedCounts);
+      setRemoteCounts({
+        ...result.syncedCounts,
+        sales: sales.length,
+      });
       setNotice({
         type: 'success',
-        text: `Synchronisation Cloud Firestore réussie (${result.syncedCounts.boutiques} sites, ${result.syncedCounts.products} produits, ${result.syncedCounts.sales} ventes, ${result.syncedCounts.expenses} dépenses).`,
+        text: `Synchronisation Cloud Firestore réussie (${result.syncedCounts.boutiques} sites, ${result.syncedCounts.products} produits, ${result.syncedCounts.expenses} dépenses${seqResult.syncedSalesCount > 0 ? `, ${seqResult.syncedSalesCount} vente(s) en attente confirmée(s) une par une` : ''}).`,
       });
     } catch (err) {
       setNotice({
@@ -245,6 +272,55 @@ export const FirebaseSyncPanel: React.FC = () => {
             </div>
           </div>
         )}
+
+        {/* IndexedDB / Dexie.js Local Offline Cache Overview */}
+        <div className="pt-4 border-t border-slate-800 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h3 className="text-xs font-bold text-white">
+                Stockage local hors ligne (IndexedDB · Dexie.js « boutique »)
+              </h3>
+              <p className="text-[11px] text-slate-400">
+                Produits, tarifs, clients, stocks par boutique et ventes en attente de synchronisation.
+              </p>
+            </div>
+            <span className="text-[11px] font-mono tabular-nums text-amber-300">
+              {dexieStats.ventesEnAttenteCount} en attente · {dexieStats.fileSyncCount} file_sync
+            </span>
+          </div>
+          <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
+            <div className="p-3 rounded-lg bg-slate-950/70 border border-slate-800">
+              <div className="text-[11px] text-slate-400">Produits</div>
+              <div className="text-sm font-bold font-mono text-white tabular-nums">
+                {dexieStats.produitsCount}
+              </div>
+            </div>
+            <div className="p-3 rounded-lg bg-slate-950/70 border border-slate-800">
+              <div className="text-[11px] text-slate-400">Tarifs / Prix</div>
+              <div className="text-sm font-bold font-mono text-white tabular-nums">
+                {dexieStats.prixCount}
+              </div>
+            </div>
+            <div className="p-3 rounded-lg bg-slate-950/70 border border-slate-800">
+              <div className="text-[11px] text-slate-400">Clients</div>
+              <div className="text-sm font-bold font-mono text-white tabular-nums">
+                {dexieStats.clientsCount}
+              </div>
+            </div>
+            <div className="p-3 rounded-lg bg-slate-950/70 border border-slate-800">
+              <div className="text-[11px] text-slate-400">Stocks</div>
+              <div className="text-sm font-bold font-mono text-white tabular-nums">
+                {dexieStats.stocksCount}
+              </div>
+            </div>
+            <div className="p-3 rounded-lg bg-slate-950/70 border border-slate-800">
+              <div className="text-[11px] text-slate-400">Ventes locales</div>
+              <div className="text-sm font-bold font-mono text-emerald-400 tabular-nums">
+                {dexieStats.ventesTotalCount}
+              </div>
+            </div>
+          </div>
+        </div>
       </div>
     </div>
   );

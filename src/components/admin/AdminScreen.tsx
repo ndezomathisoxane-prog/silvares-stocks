@@ -14,6 +14,7 @@ import {
 import { WhiteLabelManager } from './WhiteLabelManager';
 import { FirebaseSyncPanel } from './FirebaseSyncPanel';
 import { SubscriptionPanel } from './SubscriptionPanel';
+import { AuditLogPanel } from './AuditLogPanel';
 import { GoogleSignInButton } from '../drive/GoogleSignInButton';
 import {
   Building2,
@@ -55,6 +56,7 @@ const ROLE_PERMISSIONS_MATRIX: {
   analytics: string;
   expenses: string;
   admin: string;
+  audit: string;
 }[] = [
   {
     role: 'DIRECTRICE',
@@ -64,6 +66,7 @@ const ROLE_PERMISSIONS_MATRIX: {
     analytics: 'Réseau complet',
     expenses: 'Création & Validation',
     admin: 'Organisation, Sites & Profils',
+    audit: 'Audit complet réseau + Export',
   },
   {
     role: 'GERANT',
@@ -73,6 +76,7 @@ const ROLE_PERMISSIONS_MATRIX: {
     analytics: 'Sa boutique',
     expenses: 'Validation locale',
     admin: 'Consultation équipe locale',
+    audit: 'Audit sa boutique',
   },
   {
     role: 'VENDEUR',
@@ -82,6 +86,7 @@ const ROLE_PERMISSIONS_MATRIX: {
     analytics: 'Aucun accès',
     expenses: 'Saisie des dépenses uniquement',
     admin: 'Aucun accès',
+    audit: 'Opérations tracées (sans lecture)',
   },
   {
     role: 'COMPTABLE',
@@ -90,7 +95,8 @@ const ROLE_PERMISSIONS_MATRIX: {
     stock: 'Valorisation CUMP',
     analytics: 'Complet + Marges',
     expenses: 'Approbation & P&L',
-    admin: 'Mon profil uniquement',
+    admin: 'Responsabilités & Audit',
+    audit: 'Audit complet réseau + Export',
   },
 ];
 
@@ -490,7 +496,7 @@ export const AdminScreen: React.FC = () => {
       <div className="flex items-center gap-1.5 overflow-x-auto pb-1 border-b border-slate-800">
         {[
           { id: 'profile', label: 'Mon Profil', icon: UserIcon },
-          { id: 'users', label: `Utilisateurs & Profils (${users.length})`, icon: Shield },
+          { id: 'users', label: `Responsabilités & Audit (${users.length})`, icon: Shield },
           { id: 'organization', label: 'Organisation & Fiscalité', icon: Building2 },
           { id: 'boutiques', label: `Boutiques & Dépôts (${boutiques.length})`, icon: Store },
           { id: 'login_config', label: 'Marque Blanche, Thème & Connexion', icon: KeyRound },
@@ -909,7 +915,7 @@ export const AdminScreen: React.FC = () => {
           <div className="bg-slate-900 border border-slate-800 rounded-xl p-5 space-y-3">
             <h3 className="text-xs font-bold text-white uppercase tracking-wider flex items-center gap-2">
               <ShieldCheck className="w-4 h-4 text-emerald-400" />
-              Matrice des Permissions par Rôle (RBAC)
+              Répartition des Responsabilités &amp; Matrice des Permissions (RBAC)
             </h3>
             <div className="overflow-x-auto">
               <table className="w-full text-left border-collapse text-xs">
@@ -921,6 +927,7 @@ export const AdminScreen: React.FC = () => {
                     <th className="py-2 px-3">Analytics BI</th>
                     <th className="py-2 px-3">Dépenses & P&L</th>
                     <th className="py-2 px-3">Administration</th>
+                    <th className="py-2 px-3">Journal d&apos;Audit</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-800/60">
@@ -935,12 +942,16 @@ export const AdminScreen: React.FC = () => {
                       <td className="py-2.5 px-3 text-slate-300">{row.analytics}</td>
                       <td className="py-2.5 px-3 text-slate-300">{row.expenses}</td>
                       <td className="py-2.5 px-3 text-slate-300">{row.admin}</td>
+                      <td className="py-2.5 px-3 text-emerald-300/90 font-medium">{row.audit}</td>
                     </tr>
                   ))}
                 </tbody>
               </table>
             </div>
           </div>
+
+          {/* Anti-fraud Audit Log */}
+          <AuditLogPanel />
         </div>
       )}
 

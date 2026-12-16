@@ -1,5 +1,6 @@
 import React, { useState, useMemo, useEffect } from 'react';
 import { useApp } from '../../context/AppContext';
+import { useDexieSyncState } from '../../hooks/useDexieSyncState';
 import { PaymentMethod, Sale } from '../../types';
 import {
   Receipt,
@@ -40,6 +41,7 @@ export const RecentReceiptsPanel: React.FC<RecentReceiptsPanelProps> = ({
   onOpenReceipt,
 }) => {
   const { sales, boutiques, users, selectedBoutiqueId, formatMoney } = useApp();
+  const { saleStatusMap } = useDexieSyncState();
 
   const [searchQuery, setSearchQuery] = useState('');
   const [sellerFilter, setSellerFilter] = useState<string>('all');
@@ -315,10 +317,18 @@ export const RecentReceiptsPanel: React.FC<RecentReceiptsPanelProps> = ({
                               <span>Avoir / Retour</span>
                             </span>
                           ) : (
-                            <span className="inline-flex items-center gap-1 text-[11px] font-medium text-emerald-400 whitespace-nowrap">
-                              <CheckCircle2 className="w-3 h-3" />
-                              <span>Encaissé</span>
-                            </span>
+                            <div className="space-y-0.5">
+                              <span className="inline-flex items-center gap-1 text-[11px] font-medium text-emerald-400 whitespace-nowrap">
+                                <CheckCircle2 className="w-3 h-3" />
+                                <span>Encaissé</span>
+                              </span>
+                              {saleStatusMap[sale.id] === 'en_attente' && (
+                                <div className="flex items-center gap-1 text-[10px] text-amber-400/90 whitespace-nowrap">
+                                  <Clock className="w-2.5 h-2.5" />
+                                  <span>En attente synchro</span>
+                                </div>
+                              )}
+                            </div>
                           )}
                         </td>
 

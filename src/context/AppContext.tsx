@@ -1,5 +1,8 @@
-import React, { createContext, useContext, useState, useEffect } from 'react';
+import React, { createContext, useContext, useState, useEffect, useRef, useCallback } from 'react';
 import {
+  AuditActionType,
+  AuditLogEntry,
+  AuditSeverity,
   Boutique,
   BusinessSector,
   CurrencyCode,
@@ -38,6 +41,7 @@ import {
 } from '../data/initialData';
 import { useAuth } from './AuthContext';
 import { useSubscription } from './SubscriptionContext';
+import { useFirebase } from './FirebaseContext';
 import {
   AuthOrganisation,
   AuthRole,
@@ -48,6 +52,36 @@ import {
   ensureProductsHaveReferences,
   generateNextProductReference,
 } from '../utils/productReference';
+import {
+  DexieAlerteSyncRow,
+  SyncAlertStatut,
+  clearOperationalDataInDexie,
+  enregistrerVenteLocal,
+  enqueueSyncOperation,
+  generateClientUuid,
+  loadOfflineSnapshotFromDexie,
+  retryErrorSaleInDexie,
+  syncCategoriesToDexie,
+  syncCustomersToDexie,
+  syncProductsToDexie,
+  syncSalesToDexie,
+  updateAlertStatusInDexie,
+} from '../db/boutiqueDb';
+import {
+  OfflineSyncRuntimeState,
+  getOfflineSyncRuntimeState,
+  hydrateSyncMetadataOnBoot,
+  resetSyncBackoff,
+  subscribeOfflineSyncRuntime,
+  synchroniserTout,
+} from '../services/offlineSyncService';
+import {
+  sanitizeFirestoreId,
+  softDeleteEntityInFirestore,
+  testFirestoreReachability,
+  upsertSyncAlertInFirestore,
+} from '../services/firestoreSyncService';
+import { setServerReachableState } from '../services/offlineSyncService';
 
 export type MainTab =
   | 'pos'
@@ -56,6 +90,7 @@ export type MainTab =
   | 'analytics'
   | 'sales_reps'
   | 'expenses'
+  | 'alerts'
   | 'drive'
   | 'admin';
 export type AdminSubTab =
@@ -255,7 +290,14 @@ interface AppContextType {
   salesRepGoals: SalesRepGoal[];
   updateSalesRepGoal: (goal: SalesRepGoal) => void;
 
+  // Anti-fraud Audit Log
+  auditLogs: AuditLogEntry[];
+
   // Utilities & Cloud Backup
+  syncRuntime: OfflineSyncRuntimeState;
+  syncPendingOfflineData: (options?: { forceIgnoreBackoff?: boolean; forceFull?: boolean }) => Promise<number>;
+  retryErrorSale: (saleId: string) => Promise<void>;
+  updateSyncAlertStatus: (alertId: string, statut: SyncAlertStatut) => Promise<void>;
   exportOrganizationSnapshot: () => Record<string, unknown>;
   restoreOrganizationSnapshot: (raw: unknown) => { ok: boolean; error?: string };
   resetToDefaults: () => void;
@@ -289,6 +331,11 @@ const UNAUTHENTICATED_USER_PLACEHOLDER: User = {
 export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const auth = useAuth();
   const subscription = useSubscription();
+  const { firebaseUser } = useFirebase();
+  const dexieHydratedRef = useRef(false);
+  const isAutoSyncingRef = useRef(false);
+  const backoffTimerRef = useRef<number | null>(null);
+  const backupSyncTimerRef = useRef<number | null>(null);
 
   // Navigation & session
   const [activeTab, setActiveTabState] = useState<MainTab>('pos');
@@ -425,6 +472,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return parsed.filter((h) => !h.expiresAt || new Date(h.expiresAt).getTime() > now);
   });
 
+  const [auditLogs, setAuditLogs] = useState<AuditLogEntry[]>(() => {
+    const saved = localStorage.getItem(`${STORAGE_KEY_PREFIX}audit_logs`);
+    return saved ? JSON.parse(saved) : [];
+  });
+
   // Sync to localStorage
   useEffect(() => {
     localStorage.setItem(`${STORAGE_KEY_PREFIX}organization`, JSON.stringify(organization));
@@ -493,6 +545,265 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   useEffect(() => {
     localStorage.setItem(`${STORAGE_KEY_PREFIX}held_invoices`, JSON.stringify(heldInvoices));
   }, [heldInvoices]);
+
+  useEffect(() => {
+    localStorage.setItem(`${STORAGE_KEY_PREFIX}audit_logs`, JSON.stringify(auditLogs));
+  }, [auditLogs]);
+
+  const [syncRuntime, setSyncRuntime] = useState<OfflineSyncRuntimeState>(() =>
+    getOfflineSyncRuntimeState()
+  );
+
+  useEffect(() => {
+    void hydrateSyncMetadataOnBoot();
+    return subscribeOfflineSyncRuntime(setSyncRuntime);
+  }, []);
+
+  // Hydrate from IndexedDB (Dexie) if localStorage missed data, then keep Dexie synchronized
+  useEffect(() => {
+    let cancelled = false;
+    loadOfflineSnapshotFromDexie()
+      .then((snap) => {
+        if (cancelled) return;
+        const hasLocalProducts = localStorage.getItem(`${STORAGE_KEY_PREFIX}products`) !== null;
+        const hasLocalCustomers = localStorage.getItem(`${STORAGE_KEY_PREFIX}customers`) !== null;
+        const hasLocalSales = localStorage.getItem(`${STORAGE_KEY_PREFIX}sales`) !== null;
+
+        if (!hasLocalProducts && snap.products.length > 0) {
+          setProducts(ensureProductsHaveReferences(snap.products).products);
+        }
+        if (!hasLocalCustomers && snap.customers.length > 0) {
+          setCustomers(snap.customers);
+        }
+        if (snap.categories.length > 0) {
+          setOrganization((prev) => {
+            const currentCats = prev.productCategories || [];
+            if (currentCats.length > 0) return prev;
+            return { ...prev, productCategories: snap.categories };
+          });
+        }
+        if (snap.sales.length > 0) {
+          if (!hasLocalSales) {
+            setSales(snap.sales);
+          } else {
+            setSales((prev) => {
+              const existingIds = new Set(prev.map((s) => s.id));
+              const missing = snap.sales.filter((s) => !existingIds.has(s.id));
+              if (missing.length === 0) return prev;
+              return [...missing, ...prev].sort(
+                (a, b) => new Date(b.date).getTime() - new Date(a.date).getTime()
+              );
+            });
+          }
+        }
+      })
+      .finally(() => {
+        if (!cancelled) {
+          dexieHydratedRef.current = true;
+          void syncProductsToDexie(products, currency, selectedBoutiqueId);
+          void syncCustomersToDexie(customers);
+          void syncCategoriesToDexie(organization.productCategories || DEFAULT_PRODUCT_CATEGORIES);
+          void syncSalesToDexie(sales);
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
+    // Run once on initial mount
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => {
+    if (!dexieHydratedRef.current) return;
+    void syncProductsToDexie(products, currency, selectedBoutiqueId);
+  }, [products, currency, selectedBoutiqueId]);
+
+  useEffect(() => {
+    if (!dexieHydratedRef.current) return;
+    void syncCustomersToDexie(customers);
+  }, [customers]);
+
+  useEffect(() => {
+    if (!dexieHydratedRef.current) return;
+    void syncCategoriesToDexie(organization.productCategories || DEFAULT_PRODUCT_CATEGORIES);
+  }, [organization.productCategories]);
+
+  useEffect(() => {
+    if (!dexieHydratedRef.current) return;
+    void syncSalesToDexie(sales);
+  }, [sales]);
+
+  const syncPendingOfflineData = useCallback(
+    async (options?: { forceIgnoreBackoff?: boolean; forceFull?: boolean }): Promise<number> => {
+      if (isAutoSyncingRef.current) return 0;
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+        setServerReachableState(false);
+        return 0;
+      }
+      if (!firebaseUser) {
+        return 0;
+      }
+
+      isAutoSyncingRef.current = true;
+      try {
+        const effectiveBoutiqueId =
+          selectedBoutiqueId === 'all' ? boutiques[0]?.id || 'b1' : selectedBoutiqueId;
+
+        const result = await synchroniserTout(
+          {
+            uid: firebaseUser.uid,
+            organization,
+            boutiques,
+            products,
+            customers,
+            categories: organization.productCategories || DEFAULT_PRODUCT_CATEGORIES,
+            sales,
+            expenses,
+            currency,
+            defaultBoutiqueId: effectiveBoutiqueId,
+          },
+          options
+        );
+
+        // Si la synchro descendante a appliqué ou supprimé des enregistrements, réconcilier l'état React depuis Dexie
+        if (result.downward && result.downward.success && result.downwardAppliedCount > 0) {
+          const snap = await loadOfflineSnapshotFromDexie();
+          if (result.downward.appliedProducts > 0 || result.downward.deletedProducts > 0) {
+            setProducts(ensureProductsHaveReferences(snap.products).products);
+          }
+          if (result.downward.appliedCustomers > 0 || result.downward.deletedCustomers > 0) {
+            setCustomers(snap.customers);
+          }
+          if (result.downward.appliedCategories > 0 || result.downward.deletedCategories > 0) {
+            if (snap.categories.length > 0) {
+              setOrganization((prev) => ({ ...prev, productCategories: snap.categories }));
+            }
+          }
+        }
+
+        if (result.failed && result.retryDelayMs > 0) {
+          if (backoffTimerRef.current !== null) {
+            window.clearTimeout(backoffTimerRef.current);
+          }
+          backoffTimerRef.current = window.setTimeout(() => {
+            backoffTimerRef.current = null;
+            void syncPendingOfflineData();
+          }, result.retryDelayMs);
+        }
+
+        return result.syncedSalesCount;
+      } catch {
+        return 0;
+      } finally {
+        isAutoSyncingRef.current = false;
+      }
+    },
+    [firebaseUser, organization, boutiques, products, customers, sales, expenses, currency, selectedBoutiqueId]
+  );
+
+  // Déclencheurs : démarrage de l'app, retour du réseau ('online'), et toutes les 2 minutes quand en ligne
+  useEffect(() => {
+    if (!firebaseUser) return;
+
+    const handleOnline = () => {
+      resetSyncBackoff();
+      if (backoffTimerRef.current !== null) {
+        window.clearTimeout(backoffTimerRef.current);
+        backoffTimerRef.current = null;
+      }
+      void syncPendingOfflineData({ forceIgnoreBackoff: true });
+    };
+
+    const handleOffline = () => {
+      setServerReachableState(false);
+    };
+
+    window.addEventListener('online', handleOnline);
+    window.addEventListener('offline', handleOffline);
+
+    if (typeof navigator === 'undefined' || navigator.onLine) {
+      void syncPendingOfflineData();
+    } else {
+      setServerReachableState(false);
+    }
+
+    // Synchro périodique toutes les 2 minutes quand l'app est ouverte et en ligne
+    backupSyncTimerRef.current = window.setInterval(() => {
+      if (typeof navigator === 'undefined' || navigator.onLine) {
+        void syncPendingOfflineData();
+      } else {
+        setServerReachableState(false);
+      }
+    }, 120_000);
+
+    // Ping léger de joignabilité Firestore toutes les 60 s pour fiabiliser la pastille En ligne / Hors ligne
+    const reachabilityInterval = window.setInterval(() => {
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+        setServerReachableState(false);
+        return;
+      }
+      void testFirestoreReachability(firebaseUser.uid).then(setServerReachableState);
+    }, 60_000);
+
+    return () => {
+      window.removeEventListener('online', handleOnline);
+      window.removeEventListener('offline', handleOffline);
+      if (backoffTimerRef.current !== null) {
+        window.clearTimeout(backoffTimerRef.current);
+        backoffTimerRef.current = null;
+      }
+      if (backupSyncTimerRef.current !== null) {
+        window.clearInterval(backupSyncTimerRef.current);
+        backupSyncTimerRef.current = null;
+      }
+      window.clearInterval(reachabilityInterval);
+    };
+  }, [firebaseUser, syncPendingOfflineData]);
+
+  // Déclencher la synchro montante puis descendante dès qu'une nouvelle vente est créée en ligne
+  useEffect(() => {
+    if (!firebaseUser || sales.length === 0) return;
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+    const t = window.setTimeout(() => {
+      void syncPendingOfflineData();
+    }, 350);
+    return () => window.clearTimeout(t);
+  }, [firebaseUser, sales.length, syncPendingOfflineData]);
+
+  const retryErrorSale = useCallback(
+    async (saleId: string) => {
+      const reopened = await retryErrorSaleInDexie(saleId);
+      if (reopened) {
+        resetSyncBackoff();
+        await syncPendingOfflineData({ forceIgnoreBackoff: true });
+      }
+    },
+    [syncPendingOfflineData]
+  );
+
+  const updateSyncAlertStatus = useCallback(
+    async (alertId: string, statut: SyncAlertStatut) => {
+      await updateAlertStatusInDexie(alertId, statut);
+      if (!firebaseUser || (typeof navigator !== 'undefined' && navigator.onLine === false)) return;
+      try {
+        const snap = await loadOfflineSnapshotFromDexie();
+        const found: DexieAlerteSyncRow | undefined = snap.alerts.find((a) => a.id === alertId);
+        if (found) {
+          const ownerId = sanitizeFirestoreId(firebaseUser.uid, 'owner');
+          const workspaceId = sanitizeFirestoreId(organization.id || `ws_${ownerId}`, 'ws');
+          await upsertSyncAlertInFirestore({
+            uid: ownerId,
+            workspaceId,
+            alert: { ...found, statut },
+          });
+        }
+      } catch {
+        // La mise à jour locale reste persistée dans Dexie
+      }
+    },
+    [firebaseUser, organization.id]
+  );
 
   const mapAuthRole = (role: AuthRole): UserRole => {
     if (role === 'Administrateur') return 'DIRECTRICE';
@@ -568,6 +879,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       'suppliers',
       'purchase_orders',
       'held_invoices',
+      'audit_logs',
     ];
     if (!preserveProducts) {
       keysToClear.push('products');
@@ -588,6 +900,46 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setSuppliers([]);
     setPurchaseOrders([]);
     setHeldInvoices([]);
+    setAuditLogs([]);
+    void clearOperationalDataInDexie(preserveProducts);
+  };
+
+  const appendAuditLogs = (
+    entries: Array<{
+      actionType: AuditActionType;
+      severity: AuditSeverity;
+      targetLabel: string;
+      summary: string;
+      boutiqueId?: string;
+      boutiqueName?: string;
+      beforeValue?: string;
+      afterValue?: string;
+      financialImpact?: number;
+      reason?: string;
+    }>
+  ) => {
+    if (entries.length === 0) return;
+    const nowIso = new Date().toISOString();
+    const mapped: AuditLogEntry[] = entries.map((e, idx) => ({
+      id: `aud-${Date.now()}-${idx}-${Math.random().toString(36).slice(2, 6)}`,
+      timestamp: nowIso,
+      actorId: currentUser.id,
+      actorName: currentUser.name,
+      actorRole: currentUser.role,
+      boutiqueId: e.boutiqueId,
+      boutiqueName:
+        e.boutiqueName ||
+        (e.boutiqueId ? boutiques.find((b) => b.id === e.boutiqueId)?.name : undefined),
+      actionType: e.actionType,
+      severity: e.severity,
+      targetLabel: e.targetLabel,
+      summary: e.summary,
+      beforeValue: e.beforeValue,
+      afterValue: e.afterValue,
+      financialImpact: e.financialImpact,
+      reason: e.reason,
+    }));
+    setAuditLogs((prev) => [...mapped, ...prev].slice(0, 2000));
   };
 
   // Sync authenticated AuthContext user & isolated organisation into AppContext
@@ -1025,6 +1377,20 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     };
     setUsers((prev) => [...prev, newUser]);
     syncUserInDemoDirectory(getSyncAuthOrg(), newUser);
+    appendAuditLogs([
+      {
+        actionType: 'USER_ROLE_ACCESS',
+        severity: 'WARNING',
+        targetLabel: newUser.name,
+        summary: `Création du profil utilisateur ${newUser.name} (${newUser.role})`,
+        boutiqueId: newUser.boutiqueId === 'all' ? undefined : newUser.boutiqueId,
+        boutiqueName:
+          newUser.boutiqueId === 'all'
+            ? 'Tout le réseau'
+            : boutiques.find((b) => b.id === newUser.boutiqueId)?.name,
+        afterValue: `${newUser.role} · ${newUser.email}`,
+      },
+    ]);
     return { ok: true, user: newUser };
   };
 
@@ -1057,6 +1423,26 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         };
     setUsers((prev) => prev.map((u) => (u.id === safeUpdated.id ? safeUpdated : u)));
     syncUserInDemoDirectory(getSyncAuthOrg(), safeUpdated);
+
+    const roleChanged = existing.role !== safeUpdated.role;
+    const siteChanged = existing.boutiqueId !== safeUpdated.boutiqueId;
+    const pinChanged = existing.pinCode !== safeUpdated.pinCode;
+    if (roleChanged || siteChanged || pinChanged) {
+      appendAuditLogs([
+        {
+          actionType: 'USER_ROLE_ACCESS',
+          severity: roleChanged ? 'CRITICAL' : 'WARNING',
+          targetLabel: safeUpdated.name,
+          summary: roleChanged
+            ? `Changement de rôle pour ${safeUpdated.name}`
+            : siteChanged
+            ? `Changement d'affectation boutique pour ${safeUpdated.name}`
+            : `Modification du code PIN caisse pour ${safeUpdated.name}`,
+          beforeValue: `${existing.role} (${existing.boutiqueId === 'all' ? 'Réseau' : boutiques.find((b) => b.id === existing.boutiqueId)?.name || existing.boutiqueId})`,
+          afterValue: `${safeUpdated.role} (${safeUpdated.boutiqueId === 'all' ? 'Réseau' : boutiques.find((b) => b.id === safeUpdated.boutiqueId)?.name || safeUpdated.boutiqueId})`,
+        },
+      ]);
+    }
     return { ok: true };
   };
 
@@ -1077,6 +1463,18 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const toggled = { ...target, isActive: !target.isActive };
     setUsers((prev) => prev.map((u) => (u.id === id ? toggled : u)));
     syncUserInDemoDirectory(getSyncAuthOrg(), toggled);
+    appendAuditLogs([
+      {
+        actionType: 'USER_ROLE_ACCESS',
+        severity: toggled.isActive ? 'WARNING' : 'CRITICAL',
+        targetLabel: target.name,
+        summary: toggled.isActive
+          ? `Réactivation du compte de ${target.name}`
+          : `Suspension d'accès pour ${target.name}`,
+        beforeValue: target.isActive ? 'Actif' : 'Suspendu',
+        afterValue: toggled.isActive ? 'Actif' : 'Suspendu',
+      },
+    ]);
     return { ok: true };
   };
 
@@ -1093,8 +1491,21 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     if (users.length <= 1) {
       return { ok: false, error: 'Il doit rester au moins un utilisateur dans l’organisation.' };
     }
+    const target = users.find((u) => u.id === id);
     setUsers((prev) => prev.filter((u) => u.id !== id));
     removeUserFromDemoDirectory(id);
+    if (target) {
+      appendAuditLogs([
+        {
+          actionType: 'USER_ROLE_ACCESS',
+          severity: 'CRITICAL',
+          targetLabel: target.name,
+          summary: `Suppression du profil utilisateur ${target.name} (${target.role})`,
+          beforeValue: `${target.role} · ${target.email}`,
+          afterValue: 'Supprimé',
+        },
+      ]);
+    }
     return { ok: true };
   };
 
@@ -1207,6 +1618,17 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       ...prev,
       productCategories: productCategories.filter((c) => c !== name),
     }));
+    if (firebaseUser && (typeof navigator === 'undefined' || navigator.onLine)) {
+      const ownerId = sanitizeFirestoreId(firebaseUser.uid, 'owner');
+      const workspaceId = sanitizeFirestoreId(organization.id || `ws_${ownerId}`, 'ws');
+      const catId = `cat_${name.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '')}`;
+      void softDeleteEntityInFirestore({
+        uid: ownerId,
+        workspaceId,
+        subcollection: 'categories',
+        entityId: catId,
+      }).catch(() => undefined);
+    }
     return { ok: true };
   };
 
@@ -1227,7 +1649,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       name: cleanName,
       category: cleanCategory,
       reference: resolvedReference,
-      id: `p-${Date.now()}-${products.length + 1}`,
+      id: generateClientUuid(),
     };
     setProducts((prev) => [newProduct, ...prev]);
 
@@ -1259,15 +1681,68 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     if (initMovements.length > 0) {
       setStockMovements((prev) => [...initMovements, ...prev]);
     }
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      void enqueueSyncOperation('produits', 'CREATE', newProduct.id, newProduct);
+    }
     return newProduct;
   };
 
   const updateProduct = (updated: Product) => {
+    const existing = products.find((p) => p.id === updated.id);
     setProducts((prev) => prev.map((p) => (p.id === updated.id ? updated : p)));
+    if (existing) {
+      const sellingChanged = existing.sellingPrice !== updated.sellingPrice;
+      const purchaseChanged = existing.purchasePrice !== updated.purchasePrice;
+      if (sellingChanged || purchaseChanged) {
+        const refTag = updated.reference || updated.sku;
+        const loweredSelling = updated.sellingPrice < existing.sellingPrice;
+        appendAuditLogs([
+          {
+            actionType: 'PRICE_CHANGE',
+            severity: loweredSelling ? 'CRITICAL' : 'WARNING',
+            targetLabel: `[${refTag}] ${updated.name}`,
+            summary: sellingChanged
+              ? `Modification du prix de vente sur ${updated.name}`
+              : `Modification du coût d'achat sur ${updated.name}`,
+            beforeValue: `PA ${formatMoney(existing.purchasePrice)} · PV ${formatMoney(existing.sellingPrice)}`,
+            afterValue: `PA ${formatMoney(updated.purchasePrice)} · PV ${formatMoney(updated.sellingPrice)}`,
+            financialImpact: updated.sellingPrice - existing.sellingPrice,
+          },
+        ]);
+      }
+    }
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      void enqueueSyncOperation('produits', 'UPDATE', updated.id, updated);
+    }
   };
 
   const deleteProduct = (id: string) => {
+    const target = products.find((p) => p.id === id);
     setProducts((prev) => prev.filter((p) => p.id !== id));
+    if (firebaseUser && (typeof navigator === 'undefined' || navigator.onLine)) {
+      const ownerId = sanitizeFirestoreId(firebaseUser.uid, 'owner');
+      const workspaceId = sanitizeFirestoreId(organization.id || `ws_${ownerId}`, 'ws');
+      void softDeleteEntityInFirestore({
+        uid: ownerId,
+        workspaceId,
+        subcollection: 'products',
+        entityId: id,
+      }).catch(() => undefined);
+    }
+    if (target) {
+      const totalQty = target.stocks.reduce((sum, s) => sum + s.quantity, 0);
+      appendAuditLogs([
+        {
+          actionType: 'PRODUCT_DELETE',
+          severity: 'CRITICAL',
+          targetLabel: `[${target.reference || target.sku}] ${target.name}`,
+          summary: `Suppression de la fiche produit "${target.name}" (${totalQty} ${target.unit} en stock)`,
+          beforeValue: `${totalQty} ${target.unit} · PV ${formatMoney(target.sellingPrice)}`,
+          afterValue: 'Supprimé',
+          financialImpact: -(totalQty * target.purchasePrice),
+        },
+      ]);
+    }
   };
 
   // Stock Adjustment / Entry / Exit / Reception / Loss
@@ -1357,6 +1832,28 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       userName: currentUser.name,
     };
     setStockMovements((prev) => [movement, ...prev]);
+    appendAuditLogs([
+      {
+        actionType: 'STOCK_ADJUSTMENT',
+        severity:
+          data.type === 'CASSE_PERTE'
+            ? 'CRITICAL'
+            : data.type === 'SORTIE_STOCK' || data.type === 'AJUSTEMENT_INVENTAIRE'
+            ? 'WARNING'
+            : 'INFO',
+        targetLabel: `[${prod.reference || prod.sku}] ${prod.name}`,
+        summary: `Ajustement de stock (${data.type.replace(/_/g, ' ').toLowerCase()}) · ${prod.name}`,
+        boutiqueId: data.boutiqueId,
+        boutiqueName,
+        beforeValue: `${currentQty} ${prod.unit}`,
+        afterValue: `${nextQty} ${prod.unit} (${signedDelta >= 0 ? `+${signedDelta}` : signedDelta})`,
+        financialImpact: signedDelta * (data.unitCost || prod.purchasePrice),
+        reason: data.reason?.trim() || data.reference || undefined,
+      },
+    ]);
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      void enqueueSyncOperation('stocks', 'UPDATE', data.productId, movement);
+    }
     return true;
   };
 
@@ -1491,6 +1988,25 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
     if (newMovements.length > 0) {
       setStockMovements((prev) => [...newMovements, ...prev]);
+      appendAuditLogs(
+        newMovements.map((m) => ({
+          actionType: 'STOCK_ADJUSTMENT' as const,
+          severity:
+            data.type === 'CASSE_PERTE'
+              ? ('CRITICAL' as const)
+              : isExit
+              ? ('WARNING' as const)
+              : ('INFO' as const),
+          targetLabel: `[${m.productReference || m.sku || m.productId}] ${m.productName}`,
+          summary: `Bordereau ${m.reference} (${isEntry ? 'Entrée' : 'Sortie'}) · ${m.productName}`,
+          boutiqueId: m.boutiqueId,
+          boutiqueName: m.boutiqueName,
+          beforeValue: `${m.previousStock ?? 0}`,
+          afterValue: `${m.newStock ?? 0} (${m.quantity >= 0 ? `+${m.quantity}` : m.quantity})`,
+          financialImpact: m.quantity * m.unitCost,
+          reason: data.reason?.trim() || undefined,
+        }))
+      );
     }
 
     return { ok: true, movements: newMovements };
@@ -1613,6 +2129,20 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     };
 
     setInventoryHistory((prev) => [session, ...prev]);
+    appendAuditLogs([
+      {
+        actionType: 'INVENTORY_REGULARIZATION',
+        severity: changes.length > 0 ? 'WARNING' : 'INFO',
+        targetLabel: reference,
+        summary: `Régularisation d'inventaire physique (${changes.length} produit(s) ajusté(s))`,
+        boutiqueId: data.boutiqueId,
+        boutiqueName,
+        beforeValue: `${totalTheoreticalUnits} u. théoriques`,
+        afterValue: `${totalCountedUnits} u. comptées (${netUnitVariance >= 0 ? `+${netUnitVariance}` : netUnitVariance} u.)`,
+        financialImpact: netFinancialImpact,
+        reason: data.notes?.trim() || undefined,
+      },
+    ]);
     return session;
   };
 
@@ -1807,6 +2337,24 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setInventoryHistory((prev) =>
       prev.map((s) => (s.id === existing.id ? updatedSession : s))
     );
+    if (modChanges.length > 0 || notesChanged || hasReason) {
+      const netRectUnits = modChanges.reduce((sum, c) => sum + c.deltaAdjustment, 0);
+      const netRectVal = modChanges.reduce((sum, c) => sum + c.financialImpact, 0);
+      appendAuditLogs([
+        {
+          actionType: 'INVENTORY_REGULARIZATION',
+          severity: 'CRITICAL',
+          targetLabel: `${existing.reference} (Rectification)`,
+          summary: `Modification après régularisation de l'inventaire ${existing.reference} (${modChanges.length} article(s))`,
+          boutiqueId,
+          boutiqueName,
+          beforeValue: `${existing.totalCountedUnits} u.`,
+          afterValue: `${totalCountedUnits} u. (${netRectUnits >= 0 ? `+${netRectUnits}` : netRectUnits} u.)`,
+          financialImpact: netRectVal,
+          reason: data.modificationReason?.trim() || data.notes?.trim() || undefined,
+        },
+      ]);
+    }
     return updatedSession;
   };
 
@@ -1924,6 +2472,18 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     };
 
     setTransferNotes((prev) => [newNote, ...prev]);
+    appendAuditLogs([
+      {
+        actionType: 'STOCK_ADJUSTMENT',
+        severity: 'INFO',
+        targetLabel: noteNumber,
+        summary: `Transfert inter-boutiques ${srcName} → ${dstName} (${items.length} réf.)`,
+        boutiqueId: sourceId,
+        boutiqueName: `${srcName} → ${dstName}`,
+        afterValue: `${items.reduce((s, i) => s + i.quantity, 0)} u. transférées`,
+        reason: notes?.trim() || undefined,
+      },
+    ]);
     return newNote;
   };
 
@@ -1970,7 +2530,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
     const newSale: Sale = {
       ...saleData,
-      id: `s-${Date.now()}`,
+      id: generateClientUuid(),
       ticketNumber,
       date: nowIso,
       status: 'COMPLETED',
@@ -2017,6 +2577,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
 
     setSales((prev) => [newSale, ...prev]);
+    void enregistrerVenteLocal(newSale);
     return newSale;
   };
 
@@ -2212,6 +2773,20 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             : s
         )
       );
+      appendAuditLogs([
+        {
+          actionType: 'SALE_RETURN',
+          severity: 'CRITICAL',
+          targetLabel: sale.ticketNumber,
+          summary: `Annulation totale du ticket ${sale.ticketNumber} (${sale.sellerName})`,
+          boutiqueId: sale.boutiqueId,
+          boutiqueName,
+          beforeValue: formatMoney(sale.total),
+          afterValue: 'Ticket annulé (stock restauré)',
+          financialImpact: -sale.total,
+          reason: reason?.trim() || 'Annulation en caisse',
+        },
+      ]);
       return true;
     }
 
@@ -2247,7 +2822,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
 
     const partialReturnSale: Sale = {
-      id: `s-${Date.now()}`,
+      id: generateClientUuid(),
       ticketNumber: returnTicketNumber,
       boutiqueId: sale.boutiqueId,
       sellerId: currentUser.id,
@@ -2269,6 +2844,21 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     };
 
     setSales((prev) => [partialReturnSale, ...prev]);
+    void enregistrerVenteLocal(partialReturnSale);
+    appendAuditLogs([
+      {
+        actionType: 'SALE_RETURN',
+        severity: 'CRITICAL',
+        targetLabel: `${sale.ticketNumber} → ${returnTicketNumber}`,
+        summary: `Retour partiel sur ticket ${sale.ticketNumber} (${itemsToReturn.length} article(s))`,
+        boutiqueId: sale.boutiqueId,
+        boutiqueName,
+        beforeValue: formatMoney(sale.total),
+        afterValue: `Remboursé ${formatMoney(Math.abs(refundTotal))}`,
+        financialImpact: refundTotal,
+        reason: reason?.trim() || 'Retour partiel client',
+      },
+    ]);
     return true;
   };
 
@@ -2276,10 +2866,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const addCustomer = (customerData: Omit<Customer, 'id' | 'currentDebt'>): Customer => {
     const newCustomer: Customer = {
       ...customerData,
-      id: `c-${Date.now()}`,
+      id: generateClientUuid(),
       currentDebt: 0,
     };
     setCustomers((prev) => [...prev, newCustomer]);
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      void enqueueSyncOperation('clients', 'CREATE', newCustomer.id, newCustomer);
+    }
     return newCustomer;
   };
 
@@ -2291,6 +2884,22 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       date: new Date().toISOString(),
     };
     setShiftClosures((prev) => [newClosure, ...prev]);
+    const hasVariance = closureData.variance !== 0;
+    appendAuditLogs([
+      {
+        actionType: 'SHIFT_CLOSURE_DISCREPANCY',
+        severity: hasVariance ? 'CRITICAL' : 'INFO',
+        targetLabel: `Clôture ${closureData.sellerName}`,
+        summary: hasVariance
+          ? `Clôture de caisse avec écart (${closureData.variance > 0 ? '+' : ''}${formatMoney(closureData.variance)})`
+          : `Clôture de caisse conforme (${closureData.sellerName})`,
+        boutiqueId: closureData.boutiqueId,
+        beforeValue: `Attendu ${formatMoney(closureData.expectedCash)}`,
+        afterValue: `Compté ${formatMoney(closureData.countedCash)}`,
+        financialImpact: closureData.variance,
+        reason: closureData.notes?.trim() || undefined,
+      },
+    ]);
     return newClosure;
   };
 
@@ -2312,6 +2921,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const updateExpenseStatus = (id: string, status: ExpenseStatus, approvedBy?: string) => {
+    const target = expenses.find((e) => e.id === id);
     setExpenses((prev) =>
       prev.map((e) => {
         if (e.id === id) {
@@ -2325,10 +2935,39 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         return e;
       })
     );
+    if (target && target.status !== status) {
+      appendAuditLogs([
+        {
+          actionType: 'EXPENSE_MODERATION',
+          severity: status === 'REJETE' ? 'WARNING' : 'INFO',
+          targetLabel: target.reference,
+          summary: `${status === 'VALIDE' ? 'Validation' : 'Rejet'} de la dépense ${target.reference} (${target.description})`,
+          boutiqueId: target.boutiqueId,
+          beforeValue: target.status,
+          afterValue: status,
+          financialImpact: status === 'VALIDE' ? -target.amount : 0,
+        },
+      ]);
+    }
   };
 
   const deleteExpense = (id: string) => {
+    const target = expenses.find((e) => e.id === id);
     setExpenses((prev) => prev.filter((e) => e.id !== id));
+    if (target) {
+      appendAuditLogs([
+        {
+          actionType: 'EXPENSE_MODERATION',
+          severity: 'CRITICAL',
+          targetLabel: target.reference,
+          summary: `Suppression de la dépense ${target.reference} (${target.description})`,
+          boutiqueId: target.boutiqueId,
+          beforeValue: `${formatMoney(target.amount)} (${target.status})`,
+          afterValue: 'Supprimée',
+          financialImpact: target.amount,
+        },
+      ]);
+    }
   };
 
   const getCashRegisterSummary = (boutiqueId: string) => {
@@ -2729,6 +3368,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     inventoryHistory,
     suppliers,
     purchaseOrders,
+    auditLogs,
   });
 
   const restoreOrganizationSnapshot = (
@@ -2773,6 +3413,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     if (Array.isArray(snap.suppliers)) setSuppliers(snap.suppliers as Supplier[]);
     if (Array.isArray(snap.purchaseOrders))
       setPurchaseOrders(snap.purchaseOrders as PurchaseOrder[]);
+    if (Array.isArray(snap.auditLogs)) setAuditLogs(snap.auditLogs as AuditLogEntry[]);
 
     return { ok: true };
   };
@@ -2793,6 +3434,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     localStorage.removeItem(`${STORAGE_KEY_PREFIX}suppliers`);
     localStorage.removeItem(`${STORAGE_KEY_PREFIX}purchase_orders`);
     localStorage.removeItem(`${STORAGE_KEY_PREFIX}held_invoices`);
+    localStorage.removeItem(`${STORAGE_KEY_PREFIX}audit_logs`);
 
     setOrganization(INITIAL_ORGANIZATION);
     setCurrency(INITIAL_ORGANIZATION.defaultCurrency);
@@ -2828,6 +3470,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setSuppliers([]);
     setPurchaseOrders([]);
     setHeldInvoices([]);
+    setAuditLogs([]);
+    void clearOperationalDataInDexie(false);
   };
 
   return (
@@ -2911,6 +3555,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         deletePurchaseOrder,
         salesRepGoals,
         updateSalesRepGoal,
+        auditLogs,
+        syncRuntime,
+        syncPendingOfflineData,
+        retryErrorSale,
+        updateSyncAlertStatus,
         exportOrganizationSnapshot,
         restoreOrganizationSnapshot,
         resetToDefaults,

@@ -14,13 +14,16 @@ import {
   ChevronLeft,
   ChevronRight,
   X,
+  AlertTriangle,
 } from 'lucide-react';
+import { useDexieSyncState } from '../hooks/useDexieSyncState';
 
 interface SidebarItemConfig {
   id: MainTab;
   label: string;
   group: 'operations' | 'management';
   icon: React.ComponentType<{ className?: string }>;
+  badgeCount?: number;
 }
 
 export const Sidebar: React.FC = () => {
@@ -34,6 +37,8 @@ export const Sidebar: React.FC = () => {
     setCurrency,
   } = useApp();
   const brand = useBrandConfig();
+  const { alertesNouvellesCount, ventesErreurCount } = useDexieSyncState();
+  const alertsBadge = alertesNouvellesCount + ventesErreurCount;
 
   const [isCollapsed, setIsCollapsed] = useState(false);
   const [mobileExpanded, setMobileExpanded] = useState(false);
@@ -76,6 +81,13 @@ export const Sidebar: React.FC = () => {
       label: 'Vendeurs & Objectifs',
       group: 'management',
       icon: Users,
+    },
+    {
+      id: 'alerts',
+      label: 'Alertes Sync',
+      group: 'management',
+      icon: AlertTriangle,
+      badgeCount: alertsBadge,
     },
     {
       id: 'drive',
@@ -121,7 +133,22 @@ export const Sidebar: React.FC = () => {
         }`}
       >
         <Icon className="w-[18px] h-[18px] shrink-0" />
-        {!compact && <span className="truncate">{item.label}</span>}
+        {!compact && (
+          <span className="flex-1 flex items-center justify-between gap-2 min-w-0">
+            <span className="truncate">{item.label}</span>
+            {item.badgeCount !== undefined && item.badgeCount > 0 && (
+              <span
+                className={`px-1.5 py-0.5 rounded-full font-mono text-[10px] font-bold tabular-nums ${
+                  isActive
+                    ? 'bg-slate-950 text-emerald-300'
+                    : 'bg-rose-500/20 text-rose-300 border border-rose-500/40'
+                }`}
+              >
+                {item.badgeCount}
+              </span>
+            )}
+          </span>
+        )}
       </button>
     );
   };

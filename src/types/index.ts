@@ -406,3 +406,33 @@ export interface PurchaseOrder {
   receivedBy?: string;
 }
 
+export type AuditActionType =
+  | 'SALE_RETURN'
+  | 'PRICE_CHANGE'
+  | 'STOCK_ADJUSTMENT'
+  | 'INVENTORY_REGULARIZATION'
+  | 'SHIFT_CLOSURE_DISCREPANCY'
+  | 'EXPENSE_MODERATION'
+  | 'USER_ROLE_ACCESS'
+  | 'PRODUCT_DELETE';
+
+export type AuditSeverity = 'INFO' | 'WARNING' | 'CRITICAL';
+
+export interface AuditLogEntry {
+  id: string;
+  timestamp: string;
+  actorId: string;
+  actorName: string;
+  actorRole: UserRole;
+  boutiqueId?: string;
+  boutiqueName?: string;
+  actionType: AuditActionType;
+  severity: AuditSeverity;
+  targetLabel: string;
+  summary: string;
+  beforeValue?: string;
+  afterValue?: string;
+  financialImpact?: number;
+  reason?: string;
+}
+

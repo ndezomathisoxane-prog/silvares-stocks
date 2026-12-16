@@ -22,6 +22,9 @@ import { GoogleDriveScreen } from './components/drive/GoogleDriveScreen';
 import { ProtectedRoute } from './components/auth/ProtectedRoute';
 import { LegalTab, PrivacyPolicyModal } from './components/legal/PrivacyPolicyModal';
 import { SubscriptionModal } from './components/subscription/SubscriptionModal';
+import { OfflineIndicator } from './components/pwa/OfflineIndicator';
+import { StatutSyncBanners } from './components/pwa/StatutSync';
+import { SyncAlertsScreen } from './components/alerts/SyncAlertsScreen';
 import { applyBrandThemeToDocument, useBrandConfig } from './config/brand.config';
 
 const MainContent: React.FC = () => {
@@ -51,6 +54,7 @@ const MainContent: React.FC = () => {
       <div className="flex-1 min-w-0 flex flex-col">
         {/* Top Context Header */}
         <Header />
+        <StatutSyncBanners />
 
         {/* Main Viewport Screen */}
         <main className="flex-1 pb-12">
@@ -60,6 +64,7 @@ const MainContent: React.FC = () => {
           {!isSeller && activeTab === 'purchases' && <PurchasesScreen />}
           {!isSeller && activeTab === 'analytics' && <AnalyticsScreen />}
           {!isSeller && activeTab === 'sales_reps' && <SalesRepsScreen />}
+          {!isSeller && activeTab === 'alerts' && <SyncAlertsScreen />}
           {!isSeller && activeTab === 'drive' && <GoogleDriveScreen />}
           {!isSeller && activeTab === 'admin' && <AdminScreen />}
         </main>
@@ -108,6 +113,7 @@ const MainContent: React.FC = () => {
         onClose={() => setLegalModalTab(null)}
       />
       <SubscriptionModal />
+      <OfflineIndicator />
     </div>
   );
 };

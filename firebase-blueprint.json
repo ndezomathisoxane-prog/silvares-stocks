@@ -269,6 +269,10 @@
           "maxLength": 128,
           "pattern": "^[a-zA-Z0-9_\\-]+$"
         },
+        "reference": {
+          "type": "string",
+          "maxLength": 64
+        },
         "sku": {
           "type": "string",
           "minLength": 1,
@@ -311,6 +315,14 @@
         "stockTotal": {
           "type": "number"
         },
+        "stocksJson": {
+          "type": "string",
+          "maxLength": 2000
+        },
+        "deletedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time"
@@ -333,6 +345,200 @@
         "vatRate",
         "minThreshold",
         "stockTotal",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "CustomerRecord": {
+      "title": "CustomerRecord",
+      "description": "Customer directory and credit ledger record per workspace.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "workspaceId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "phone": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "email": {
+          "type": "string",
+          "maxLength": 180
+        },
+        "currentDebt": {
+          "type": "number"
+        },
+        "maxCredit": {
+          "type": "number"
+        },
+        "deletedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "workspaceId",
+        "ownerId",
+        "name",
+        "phone",
+        "currentDebt",
+        "maxCredit",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "CategoryRecord": {
+      "title": "CategoryRecord",
+      "description": "Product category synchronized per workspace.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "workspaceId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "deletedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "workspaceId",
+        "ownerId",
+        "name",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "SyncAlertRecord": {
+      "title": "SyncAlertRecord",
+      "description": "Synchronization conflict and discrepancy alert (stock gap, price change, validation error).",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "workspaceId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "type": {
+          "type": "string",
+          "enum": ["ECART_STOCK", "ECART_PRIX", "ERREUR_VALIDATION"]
+        },
+        "produitId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "produitNom": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "venteId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "venteTicket": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "message": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 400
+        },
+        "statut": {
+          "type": "string",
+          "enum": ["NOUVELLE", "RESOLUE", "IGNOREE"]
+        },
+        "date": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "workspaceId",
+        "ownerId",
+        "type",
+        "message",
+        "statut",
+        "date",
         "createdAt",
         "updatedAt"
       ]
@@ -527,6 +733,18 @@
     "/workspaces/{orgId}/products/{productId}": {
       "schema": { "$ref": "#/entities/Product" },
       "description": "Catalog products scoped to an organization workspace."
+    },
+    "/workspaces/{orgId}/customers/{customerId}": {
+      "schema": { "$ref": "#/entities/CustomerRecord" },
+      "description": "Customer directory and credit balances scoped to a workspace."
+    },
+    "/workspaces/{orgId}/categories/{categoryId}": {
+      "schema": { "$ref": "#/entities/CategoryRecord" },
+      "description": "Product categories scoped to a workspace."
+    },
+    "/workspaces/{orgId}/alertes_sync/{alertId}": {
+      "schema": { "$ref": "#/entities/SyncAlertRecord" },
+      "description": "Conflict and stock/price discrepancy alerts scoped to a workspace."
     },
     "/workspaces/{orgId}/sales/{saleId}": {
       "schema": { "$ref": "#/entities/SaleRecord" },
