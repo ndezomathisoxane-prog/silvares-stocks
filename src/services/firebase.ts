@@ -2,6 +2,7 @@ import { getApp, getApps, initializeApp } from 'firebase/app';
 import {
   GoogleAuthProvider,
   User as FirebaseUser,
+  browserLocalPersistence,
   browserPopupRedirectResolver,
   getAuth,
   inMemoryPersistence,
@@ -16,6 +17,7 @@ import {
   initializeFirestore,
 } from 'firebase/firestore';
 import firebaseConfig from '../../firebase-applet-config.json';
+import { hasRememberedSessionMarker } from './secureLocalAuthStorage';
 
 export const DRIVE_SCOPES = [
   'https://www.googleapis.com/auth/drive',
@@ -49,10 +51,12 @@ function createFirestoreDb() {
   }
 }
 
+const initialRemembered = hasRememberedSessionMarker();
+
 function createAuthInstance() {
   try {
     return initializeAuth(firebaseApp, {
-      persistence: inMemoryPersistence,
+      persistence: initialRemembered ? browserLocalPersistence : inMemoryPersistence,
       popupRedirectResolver: browserPopupRedirectResolver,
     });
   } catch {
@@ -64,13 +68,17 @@ export const db = createFirestoreDb();
 export const auth = createAuthInstance();
 auth.languageCode = 'fr';
 
-// Garantit qu'aucune session Firebase ne persiste après fermeture ou rechargement de l'application
-export const authPersistenceReady: Promise<void> = setPersistence(
-  auth,
-  inMemoryPersistence
-).catch(() => {
-  // Ignore if persistence is locked by environment
-});
+export async function configureFirebaseAuthPersistence(rememberMe: boolean): Promise<void> {
+  try {
+    await setPersistence(auth, rememberMe ? browserLocalPersistence : inMemoryPersistence);
+  } catch {
+    // Ignore if persistence is restricted by environment
+  }
+}
+
+export const authPersistenceReady: Promise<void> = configureFirebaseAuthPersistence(
+  initialRemembered
+);
 
 // Standard Google Sign-In provider (no restricted Drive scopes)
 export const googleAuthProvider = new GoogleAuthProvider();
@@ -155,11 +163,12 @@ export class FirebaseAuthServiceError extends Error {
   }
 }
 
-export async function googleAccountSignIn(): Promise<{
+export async function googleAccountSignIn(rememberMe = false): Promise<{
   user: FirebaseUser;
   accessToken: string | null;
 }> {
   try {
+    await configureFirebaseAuthPersistence(rememberMe);
     const result = await signInWithPopup(auth, googleAuthProvider);
     const credential = GoogleAuthProvider.credentialFromResult(result);
     return {

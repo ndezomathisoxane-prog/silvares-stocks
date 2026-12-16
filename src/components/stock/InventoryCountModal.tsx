@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { useApp } from '../../context/AppContext';
 import { InventorySession } from '../../types';
 import { getProductDisplayRef, matchesProductSearch } from '../../utils/productReference';
+import { isSafeOrganizationLogoUrl } from '../../utils/organizationLogo';
 import {
   X,
   ClipboardCheck,
@@ -168,11 +169,20 @@ export const InventoryCountModal: React.FC<InventoryCountModalProps> = ({
       >
         {/* Formal Print-Only Header */}
         <div className="hidden print:flex items-start justify-between border-b-2 border-slate-800 pb-3 mb-3">
-          <div>
-            <div className="text-base font-extrabold uppercase">{organization.tradeName}</div>
-            <div className="text-xs font-semibold">{organization.name}</div>
-            <div className="text-[10px]">
-              {organization.address}, {organization.city} · Tél : {organization.phone}
+          <div className="flex items-start gap-3">
+            {organization.logoUrl && isSafeOrganizationLogoUrl(organization.logoUrl) && (
+              <img
+                src={organization.logoUrl}
+                alt={`Logo ${organization.tradeName}`}
+                className="h-12 max-w-[130px] object-contain shrink-0"
+              />
+            )}
+            <div>
+              <div className="text-base font-extrabold uppercase">{organization.tradeName}</div>
+              <div className="text-xs font-semibold">{organization.name}</div>
+              <div className="text-[10px]">
+                {organization.address}, {organization.city} · Tél : {organization.phone}
+              </div>
             </div>
           </div>
           <div className="text-right">

@@ -1,5 +1,5 @@
 import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
-import { AUTH_STORAGE_KEYS, DEMO_MODE } from '../config/auth.config';
+import { DEMO_MODE } from '../config/auth.config';
 import {
   AuthOrganisation,
   AuthUser,
@@ -9,12 +9,20 @@ import {
   RegisterOrganizationPayload,
 } from '../services/authService';
 import {
+  configureFirebaseAuthPersistence,
   extractFirebaseErrorCode,
   formatFirebaseAuthError,
   googleAccountSignIn,
 } from '../services/firebase';
 import { googleDriveSignOut } from '../services/googleDriveService';
 import { ensureUserProfilesInFirestore } from '../services/firestoreSyncService';
+import {
+  clearLegacyPlaintextAuthKeys,
+  clearRememberedSession,
+  hasRememberedSessionMarker,
+  loadRememberedSession,
+  saveRememberedSession,
+} from '../services/secureLocalAuthStorage';
 import { isValidJwtToken } from '../utils/authValidation';
 
 export interface AuthContextType {
@@ -27,11 +35,15 @@ export interface AuthContextType {
   lastRegistration: RegisterOrganizationPayload | null;
   login: (
     email: string,
-    password: string
+    password: string,
+    rememberMe?: boolean
   ) => Promise<{ ok: boolean; error?: string }>;
-  loginWithGoogle: () => Promise<{ ok: boolean; error?: string; errorCode?: string }>;
+  loginWithGoogle: (
+    rememberMe?: boolean
+  ) => Promise<{ ok: boolean; error?: string; errorCode?: string }>;
   registerOrganization: (
-    payload: RegisterOrganizationPayload
+    payload: RegisterOrganizationPayload,
+    rememberMe?: boolean
   ) => Promise<{ ok: boolean; error?: string }>;
   forgotPassword: (email: string) => Promise<{ ok: boolean; message?: string; error?: string }>;
   logout: () => void;
@@ -39,35 +51,52 @@ export interface AuthContextType {
 
 const AuthContext = createContext<AuthContextType | null>(null);
 
-function clearPersistedSession(): void {
-  try {
-    localStorage.removeItem(AUTH_STORAGE_KEYS.token);
-    localStorage.removeItem(AUTH_STORAGE_KEYS.session);
-    localStorage.removeItem(AUTH_STORAGE_KEYS.rememberedEmail);
-    sessionStorage.removeItem(AUTH_STORAGE_KEYS.token);
-    sessionStorage.removeItem(AUTH_STORAGE_KEYS.session);
-    sessionStorage.removeItem(AUTH_STORAGE_KEYS.rememberedEmail);
-  } catch {
-    // Ignore storage access errors
-  }
-}
-
 export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  // Aucune session persistée : l'utilisateur doit saisir ses identifiants à chaque ouverture de l'app
-  const [token, setToken] = useState<string | null>(() => {
-    clearPersistedSession();
-    return null;
-  });
+  const [token, setToken] = useState<string | null>(null);
   const [user, setUser] = useState<AuthUser | null>(null);
   const [organisation, setOrganisation] = useState<AuthOrganisation | null>(null);
-  const [isLoading, setIsLoading] = useState<boolean>(false);
+  const [isRestoringSession, setIsRestoringSession] = useState<boolean>(() =>
+    hasRememberedSessionMarker()
+  );
+  const [isActionLoading, setIsActionLoading] = useState<boolean>(false);
   const [lastRegistration, setLastRegistration] = useState<RegisterOrganizationPayload | null>(null);
 
+  const isLoading = isRestoringSession || isActionLoading;
   const isAuthenticated = Boolean(token && user && organisation && isValidJwtToken(token));
 
+  // Restaure la session chiffrée locale au démarrage uniquement si "Se souvenir de moi" était activé
+  useEffect(() => {
+    let active = true;
+    clearLegacyPlaintextAuthKeys();
+
+    if (!hasRememberedSessionMarker()) {
+      setIsRestoringSession(false);
+      return;
+    }
+
+    void loadRememberedSession()
+      .then((restored) => {
+        if (!active) return;
+        if (restored) {
+          setToken(restored.token);
+          setUser(restored.user);
+          setOrganisation(restored.organisation);
+        }
+      })
+      .finally(() => {
+        if (active) {
+          setIsRestoringSession(false);
+        }
+      });
+
+    return () => {
+      active = false;
+    };
+  }, []);
+
   const logout = useCallback(() => {
-    clearPersistedSession();
-    void googleDriveSignOut().catch(() => {
+    void clearRememberedSession();
+    void configureFirebaseAuthPersistence(false).then(() => googleDriveSignOut()).catch(() => {
       // Ignore if not signed in to Firebase
     });
     setToken(null);
@@ -84,14 +113,24 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
   }, [token, logout]);
 
-  const login: AuthContextType['login'] = async (email, password) => {
-    setIsLoading(true);
+  const login: AuthContextType['login'] = async (email, password, rememberMe = false) => {
+    setIsActionLoading(true);
     try {
       const response = await loginRequest({ email, password });
       if (!isValidJwtToken(response.token)) {
         return { ok: false, error: 'Jeton d’authentification invalide reçu du serveur.' };
       }
-      clearPersistedSession();
+      if (rememberMe) {
+        await saveRememberedSession({
+          token: response.token,
+          user: response.user,
+          organisation: response.organisation,
+        });
+        void configureFirebaseAuthPersistence(true);
+      } else {
+        await clearRememberedSession();
+        void configureFirebaseAuthPersistence(false);
+      }
       setLastRegistration(null);
       setToken(response.token);
       setUser(response.user);
@@ -102,18 +141,31 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         err instanceof Error ? err.message : 'Erreur inattendue lors de la connexion.';
       return { ok: false, error: message };
     } finally {
-      setIsLoading(false);
+      setIsActionLoading(false);
     }
   };
 
-  const registerOrganization: AuthContextType['registerOrganization'] = async (payload) => {
-    setIsLoading(true);
+  const registerOrganization: AuthContextType['registerOrganization'] = async (
+    payload,
+    rememberMe = false
+  ) => {
+    setIsActionLoading(true);
     try {
       const response = await registerOrganizationRequest(payload);
       if (!isValidJwtToken(response.token)) {
         return { ok: false, error: 'Jeton d’authentification invalide reçu du serveur.' };
       }
-      clearPersistedSession();
+      if (rememberMe) {
+        await saveRememberedSession({
+          token: response.token,
+          user: response.user,
+          organisation: response.organisation,
+        });
+        void configureFirebaseAuthPersistence(true);
+      } else {
+        await clearRememberedSession();
+        void configureFirebaseAuthPersistence(false);
+      }
       setLastRegistration(payload);
       setToken(response.token);
       setUser(response.user);
@@ -124,12 +176,12 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         err instanceof Error ? err.message : 'Erreur lors de la création de l’organisation.';
       return { ok: false, error: message };
     } finally {
-      setIsLoading(false);
+      setIsActionLoading(false);
     }
   };
 
   const forgotPassword: AuthContextType['forgotPassword'] = async (email) => {
-    setIsLoading(true);
+    setIsActionLoading(true);
     try {
       const res = await forgotPasswordRequest({ email });
       return { ok: true, message: res.message };
@@ -138,14 +190,14 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         err instanceof Error ? err.message : 'Erreur lors de l’envoi de la demande.';
       return { ok: false, error: message };
     } finally {
-      setIsLoading(false);
+      setIsActionLoading(false);
     }
   };
 
-  const loginWithGoogle: AuthContextType['loginWithGoogle'] = async () => {
-    setIsLoading(true);
+  const loginWithGoogle: AuthContextType['loginWithGoogle'] = async (rememberMe = false) => {
+    setIsActionLoading(true);
     try {
-      const { user: fbUser } = await googleAccountSignIn();
+      const { user: fbUser } = await googleAccountSignIn(rememberMe);
       const orgId = `ws_${fbUser.uid.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 28)}`;
 
       try {
@@ -195,7 +247,15 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         })
       )}.${encodeB64(`firebase-${authUser.id}`)}`;
 
-      clearPersistedSession();
+      if (rememberMe) {
+        await saveRememberedSession({
+          token: sessionToken,
+          user: authUser,
+          organisation: authOrg,
+        });
+      } else {
+        await clearRememberedSession();
+      }
       setLastRegistration(null);
       setToken(sessionToken);
       setUser(authUser);
@@ -208,7 +268,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         errorCode: extractFirebaseErrorCode(err),
       };
     } finally {
-      setIsLoading(false);
+      setIsActionLoading(false);
     }
   };
 

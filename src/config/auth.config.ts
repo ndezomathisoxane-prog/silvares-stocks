@@ -16,5 +16,7 @@ export const AUTH_STORAGE_KEYS = {
   token: 'saas_auth_jwt_token',
   session: 'saas_auth_session_meta',
   rememberedEmail: 'saas_auth_remembered_email',
+  secureSession: 'saas_auth_secure_session_v1',
+  rememberFlag: 'saas_auth_remember_enabled',
   demoDirectory: 'saas_auth_demo_directory_v1',
 } as const;

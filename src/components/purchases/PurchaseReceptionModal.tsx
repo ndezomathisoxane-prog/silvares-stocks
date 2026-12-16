@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { useApp } from '../../context/AppContext';
 import { PurchaseItem, PurchaseOrder } from '../../types';
+import { isSafeOrganizationLogoUrl } from '../../utils/organizationLogo';
 import { X, PackageCheck, Trash2, AlertTriangle } from 'lucide-react';
 
 interface PurchaseReceptionModalProps {
@@ -103,16 +104,27 @@ export const PurchaseReceptionModal: React.FC<PurchaseReceptionModalProps> = ({
         <div className="p-5 overflow-y-auto flex-1 space-y-4 text-xs">
           {/* Official Bordereau Header */}
           <div className="p-4 bg-slate-950 border border-white/15 rounded-xl flex flex-wrap items-start justify-between gap-4">
-            <div className="space-y-0.5">
-              <div className="text-sm font-extrabold uppercase tracking-tight text-white">
-                {organization.tradeName}
-              </div>
-              <div className="text-[11px] text-slate-400">
-                {organization.name} · {organization.city}
-              </div>
-              <div className="text-[11px] text-slate-500">
-                Réceptionnaire :{' '}
-                <span className="text-slate-200 font-medium">{currentUser.name}</span>
+            <div className="flex items-start gap-3">
+              {organization.logoUrl && isSafeOrganizationLogoUrl(organization.logoUrl) && (
+                <div className="bg-white rounded-md p-1.5 shrink-0">
+                  <img
+                    src={organization.logoUrl}
+                    alt={`Logo ${organization.tradeName}`}
+                    className="h-10 max-w-[100px] object-contain"
+                  />
+                </div>
+              )}
+              <div className="space-y-0.5">
+                <div className="text-sm font-extrabold uppercase tracking-tight text-white">
+                  {organization.tradeName}
+                </div>
+                <div className="text-[11px] text-slate-400">
+                  {organization.name} · {organization.city}
+                </div>
+                <div className="text-[11px] text-slate-500">
+                  Réceptionnaire :{' '}
+                  <span className="text-slate-200 font-medium">{currentUser.name}</span>
+                </div>
               </div>
             </div>
 

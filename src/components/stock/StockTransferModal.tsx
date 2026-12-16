@@ -3,6 +3,7 @@ import { useApp } from '../../context/AppContext';
 import { Product, TransferNote } from '../../types';
 import { getProductDisplayRef } from '../../utils/productReference';
 import { ProductSearchPicker } from './ProductSearchPicker';
+import { isSafeOrganizationLogoUrl } from '../../utils/organizationLogo';
 import { X, Plus, Trash2, Printer, CheckCircle } from 'lucide-react';
 
 interface StockTransferModalProps {
@@ -116,8 +117,18 @@ export const StockTransferModal: React.FC<StockTransferModalProps> = ({ onClose 
             </div>
 
             {/* Bordereau de Transfert Preview */}
-            <div className="bg-white text-slate-950 p-6 rounded-lg font-mono text-xs shadow-md border border-slate-200 space-y-4">
+            <div
+              id="printable-transfer-slip"
+              className="bg-white text-slate-950 p-6 rounded-lg font-mono text-xs shadow-md border border-slate-200 space-y-4"
+            >
               <div className="text-center pb-3 border-b-2 border-slate-900">
+                {organization.logoUrl && isSafeOrganizationLogoUrl(organization.logoUrl) && (
+                  <img
+                    src={organization.logoUrl}
+                    alt={`Logo ${organization.tradeName}`}
+                    className="h-12 max-w-[140px] object-contain mx-auto mb-2"
+                  />
+                )}
                 <h3 className="font-extrabold text-sm uppercase">{organization.tradeName}</h3>
                 <div className="text-[11px] font-bold text-slate-800 mt-0.5">
                   BORDEREAU DE TRANSFERT INTER-MAGASINS N° {createdNote.transferNumber}
@@ -202,16 +213,27 @@ export const StockTransferModal: React.FC<StockTransferModalProps> = ({ onClose 
             <div className="p-5 overflow-y-auto flex-1 space-y-4">
               {/* Official Bordereau Document Header */}
               <div className="p-4 bg-slate-950 border border-white/15 rounded-xl flex flex-wrap items-start justify-between gap-4">
-                <div className="space-y-0.5">
-                  <div className="text-sm font-extrabold uppercase tracking-tight text-white">
-                    {organization.tradeName}
-                  </div>
-                  <div className="text-[11px] text-slate-400">
-                    {organization.name} · {organization.city}
-                  </div>
-                  <div className="text-[11px] text-slate-500">
-                    Établi par :{' '}
-                    <span className="text-slate-200 font-medium">{currentUser.name}</span>
+                <div className="flex items-start gap-3">
+                  {organization.logoUrl && isSafeOrganizationLogoUrl(organization.logoUrl) && (
+                    <div className="bg-white rounded-md p-1.5 shrink-0">
+                      <img
+                        src={organization.logoUrl}
+                        alt={`Logo ${organization.tradeName}`}
+                        className="h-10 max-w-[100px] object-contain"
+                      />
+                    </div>
+                  )}
+                  <div className="space-y-0.5">
+                    <div className="text-sm font-extrabold uppercase tracking-tight text-white">
+                      {organization.tradeName}
+                    </div>
+                    <div className="text-[11px] text-slate-400">
+                      {organization.name} · {organization.city}
+                    </div>
+                    <div className="text-[11px] text-slate-500">
+                      Établi par :{' '}
+                      <span className="text-slate-200 font-medium">{currentUser.name}</span>
+                    </div>
                   </div>
                 </div>
                 <div className="text-right space-y-1">

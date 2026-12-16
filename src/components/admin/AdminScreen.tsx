@@ -17,12 +17,17 @@ import { SubscriptionPanel } from './SubscriptionPanel';
 import { AuditLogPanel } from './AuditLogPanel';
 import { GoogleSignInButton } from '../drive/GoogleSignInButton';
 import {
+  isSafeOrganizationLogoUrl,
+  processOrganizationLogoFile,
+} from '../../utils/organizationLogo';
+import {
   Building2,
   Check,
   Clock,
   CreditCard,
   Database,
   Edit2,
+  Image as ImageIcon,
   KeyRound,
   Lock,
   LogOut,
@@ -33,6 +38,7 @@ import {
   Store,
   Tag,
   Trash2,
+  Upload,
   User as UserIcon,
   UserCheck,
   UserPlus,
@@ -365,10 +371,64 @@ export const AdminScreen: React.FC = () => {
     showNotice('success', `Catégorie « ${name} » supprimée.`);
   };
 
+  const [isProcessingLogo, setIsProcessingLogo] = useState(false);
+
+  const handleLogoFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file || !canManageOrg) return;
+
+    setIsProcessingLogo(true);
+    try {
+      const processedDataUrl = await processOrganizationLogoFile(file);
+      const nextOrg: Organization = {
+        ...orgForm,
+        logoUrl: processedDataUrl,
+        holdInvoiceSettings: currentHoldSettings,
+        productCategories: organization.productCategories ?? productCategories,
+      };
+      setOrgForm(nextOrg);
+      updateOrganization(nextOrg);
+      showNotice(
+        'success',
+        'Logo de l’entreprise enregistré. Il apparaîtra désormais sur vos bordereaux et tickets imprimés.'
+      );
+    } catch (err) {
+      showNotice(
+        'error',
+        err instanceof Error ? err.message : 'Impossible de charger ce fichier image.'
+      );
+    } finally {
+      setIsProcessingLogo(false);
+    }
+  };
+
+  const handleRemoveLogo = () => {
+    if (!canManageOrg) return;
+    const nextOrg: Organization = {
+      ...orgForm,
+      logoUrl: undefined,
+      holdInvoiceSettings: currentHoldSettings,
+      productCategories: organization.productCategories ?? productCategories,
+    };
+    setOrgForm(nextOrg);
+    updateOrganization(nextOrg);
+    showNotice('success', 'Logo supprimé des paramètres de l’organisation.');
+  };
+
   const handleSaveOrganization = (e: React.FormEvent) => {
     e.preventDefault();
+    const cleanedLogoUrl = (orgForm.logoUrl || '').trim();
+    if (!isSafeOrganizationLogoUrl(cleanedLogoUrl)) {
+      showNotice(
+        'error',
+        'URL du logo invalide. Utilisez une adresse https:// ou importez une image PNG/JPG/WebP/SVG.'
+      );
+      return;
+    }
     updateOrganization({
       ...orgForm,
+      logoUrl: cleanedLogoUrl || undefined,
       holdInvoiceSettings: currentHoldSettings,
       productCategories: organization.productCategories ?? productCategories,
     });
@@ -967,7 +1027,7 @@ export const AdminScreen: React.FC = () => {
                 Identité Légale, Fiscalité & Paramètres Généraux
               </h2>
               <p className="text-xs text-slate-400">
-                Ces informations apparaissent sur l’en-tête du SaaS et les tickets thermiques imprimés.
+                Ces informations et le logo de votre entreprise apparaissent sur tous vos bordereaux, états d&apos;inventaire et tickets imprimés.
               </p>
             </div>
             {!canManageOrg && (
@@ -975,6 +1035,111 @@ export const AdminScreen: React.FC = () => {
                 Seule la Direction ou un Gérant peut modifier ces paramètres.
               </span>
             )}
+          </div>
+
+          {/* Logo de l'entreprise pour les bordereaux et impressions */}
+          <div className="p-4 bg-slate-950/70 border border-slate-800 rounded-xl space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <ImageIcon className="w-4 h-4 text-emerald-400 shrink-0" />
+                <div>
+                  <h3 className="text-xs font-bold text-white uppercase tracking-wider">
+                    Logo de l&apos;entreprise (Bordereaux &amp; Impressions)
+                  </h3>
+                  <p className="text-[11px] text-slate-400">
+                    Affiché automatiquement en en-tête des bordereaux d&apos;entrée/sortie, transferts, bons d&apos;achat, inventaires et tickets.
+                  </p>
+                </div>
+              </div>
+              {orgForm.logoUrl && canManageOrg && (
+                <button
+                  type="button"
+                  onClick={handleRemoveLogo}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-slate-900 hover:bg-rose-950/50 border border-slate-700 hover:border-rose-500/40 text-[11px] font-semibold text-slate-300 hover:text-rose-300 transition-colors"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  <span>Retirer le logo</span>
+                </button>
+              )}
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-12 gap-4 items-center">
+              {/* Aperçu papier blanc */}
+              <div className="md:col-span-5 bg-white text-slate-950 rounded-lg border border-slate-300 p-3 flex items-center gap-3 min-h-[76px]">
+                {orgForm.logoUrl && isSafeOrganizationLogoUrl(orgForm.logoUrl) ? (
+                  <img
+                    src={orgForm.logoUrl}
+                    alt={`Logo ${orgForm.tradeName || orgForm.name}`}
+                    className="h-12 max-w-[110px] object-contain shrink-0"
+                  />
+                ) : (
+                  <div className="w-12 h-12 rounded-md border border-dashed border-slate-300 bg-slate-50 flex items-center justify-center text-slate-400 shrink-0">
+                    <ImageIcon className="w-5 h-5" />
+                  </div>
+                )}
+                <div className="min-w-0">
+                  <div className="text-[10px] uppercase tracking-wider font-bold text-slate-500">
+                    Aperçu en-tête bordereau
+                  </div>
+                  <div className="text-xs font-extrabold uppercase text-slate-950 truncate">
+                    {orgForm.tradeName || orgForm.name || 'Votre Enseigne'}
+                  </div>
+                  <div className="text-[10px] text-slate-600 truncate">
+                    {orgForm.name || 'Raison sociale'}
+                  </div>
+                </div>
+              </div>
+
+              {/* Contrôles import / URL */}
+              <div className="md:col-span-7 space-y-2.5">
+                <div className="flex flex-wrap items-center gap-2.5">
+                  <label
+                    className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-bold transition-colors ${
+                      canManageOrg
+                        ? 'bg-emerald-500 hover:bg-emerald-400 text-slate-950 cursor-pointer'
+                        : 'bg-slate-800 text-slate-500 cursor-not-allowed'
+                    }`}
+                  >
+                    <Upload className="w-3.5 h-3.5" />
+                    <span>
+                      {isProcessingLogo
+                        ? 'Traitement...'
+                        : orgForm.logoUrl
+                        ? 'Changer le logo'
+                        : 'Importer un logo'}
+                    </span>
+                    <input
+                      type="file"
+                      accept="image/png,image/jpeg,image/webp,image/svg+xml"
+                      disabled={!canManageOrg || isProcessingLogo}
+                      onChange={handleLogoFileChange}
+                      className="sr-only"
+                    />
+                  </label>
+                  <span className="text-[11px] text-slate-400">
+                    PNG, JPG, WebP ou SVG (max 3 Mo)
+                  </span>
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="org-logo-url"
+                    className="block text-[11px] font-medium text-slate-400 mb-1"
+                  >
+                    Ou coller l&apos;URL publique du logo (https://)
+                  </label>
+                  <input
+                    id="org-logo-url"
+                    type="text"
+                    disabled={!canManageOrg}
+                    placeholder="https://mon-entreprise.cm/logo.png"
+                    value={orgForm.logoUrl?.startsWith('data:') ? '' : orgForm.logoUrl || ''}
+                    onChange={(e) => setOrgForm({ ...orgForm, logoUrl: e.target.value })}
+                    className="w-full px-3 py-1.5 bg-slate-900 border border-slate-700 rounded-lg text-xs text-white placeholder-slate-500 disabled:opacity-60"
+                  />
+                </div>
+              </div>
+            </div>
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">

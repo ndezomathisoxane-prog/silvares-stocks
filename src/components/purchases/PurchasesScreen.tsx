@@ -21,6 +21,7 @@ import {
 } from 'lucide-react';
 import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
+import { loadLogoForPdf } from '../../utils/organizationLogo';
 import { PurchaseOrderModal } from './PurchaseOrderModal';
 import { PurchaseReceptionModal } from './PurchaseReceptionModal';
 import { SupplierModal } from './SupplierModal';
@@ -151,7 +152,7 @@ export const PurchasesScreen: React.FC = () => {
     setPayingOrder(null);
   };
 
-  const handleExportOrderPdf = (order: PurchaseOrder) => {
+  const handleExportOrderPdf = async (order: PurchaseOrder) => {
     const supplier = suppliers.find((s) => s.id === order.supplierId);
     const destBoutique = boutiques.find((b) => b.id === order.boutiqueId);
 
@@ -162,21 +163,36 @@ export const PurchasesScreen: React.FC = () => {
     doc.setFillColor(15, 23, 42);
     doc.rect(0, 0, pageWidth, 30, 'F');
 
+    let textStartX = margin;
+    const pdfLogo = await loadLogoForPdf(organization.logoUrl);
+    if (pdfLogo) {
+      const maxH = 18;
+      const maxW = 34;
+      const ratio = Math.min(maxW / pdfLogo.width, maxH / pdfLogo.height);
+      const drawW = pdfLogo.width * ratio;
+      const drawH = pdfLogo.height * ratio;
+      const drawY = 6 + (maxH - drawH) / 2;
+      doc.setFillColor(255, 255, 255);
+      doc.roundedRect(margin, 5, drawW + 3, maxH + 2, 1.5, 1.5, 'F');
+      doc.addImage(pdfLogo.dataUrl, pdfLogo.format, margin + 1.5, drawY, drawW, drawH);
+      textStartX = margin + drawW + 7;
+    }
+
     doc.setTextColor(249, 115, 22);
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(14);
-    doc.text(sanitizePdfText(organization.tradeName.toUpperCase()), margin, 11);
+    doc.text(sanitizePdfText(organization.tradeName.toUpperCase()), textStartX, 11);
 
     doc.setTextColor(255, 255, 255);
     doc.setFontSize(11);
-    doc.text(`BORDEREAU D'ACHAT FOURNISSEUR · ${order.orderNumber}`, margin, 18);
+    doc.text(`BORDEREAU D'ACHAT FOURNISSEUR · ${order.orderNumber}`, textStartX, 18);
 
     doc.setFont('helvetica', 'normal');
     doc.setFontSize(8.5);
     doc.setTextColor(203, 213, 225);
     doc.text(
       sanitizePdfText(`${organization.name} · NINEA : ${organization.taxId || '-'}`),
-      margin,
+      textStartX,
       25
     );
     doc.text(

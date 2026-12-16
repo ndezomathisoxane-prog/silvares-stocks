@@ -16,6 +16,7 @@ import {
 } from 'lucide-react';
 import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
+import { isSafeOrganizationLogoUrl, loadLogoForPdf } from '../../utils/organizationLogo';
 
 interface StockAdjustmentModalProps {
   onClose: () => void;
@@ -236,7 +237,7 @@ export const StockAdjustmentModal: React.FC<StockAdjustmentModalProps> = ({
     });
   };
 
-  const handleExportSlipPdf = () => {
+  const handleExportSlipPdf = async () => {
     if (!validatedSlip) return;
     const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
     const pageWidth = doc.internal.pageSize.getWidth();
@@ -245,10 +246,25 @@ export const StockAdjustmentModal: React.FC<StockAdjustmentModalProps> = ({
     doc.setFillColor(10, 10, 14);
     doc.rect(0, 0, pageWidth, 30, 'F');
 
+    let textStartX = margin;
+    const pdfLogo = await loadLogoForPdf(organization.logoUrl);
+    if (pdfLogo) {
+      const maxH = 18;
+      const maxW = 34;
+      const ratio = Math.min(maxW / pdfLogo.width, maxH / pdfLogo.height);
+      const drawW = pdfLogo.width * ratio;
+      const drawH = pdfLogo.height * ratio;
+      const drawY = 6 + (maxH - drawH) / 2;
+      doc.setFillColor(255, 255, 255);
+      doc.roundedRect(margin, 5, drawW + 3, maxH + 2, 1.5, 1.5, 'F');
+      doc.addImage(pdfLogo.dataUrl, pdfLogo.format, margin + 1.5, drawY, drawW, drawH);
+      textStartX = margin + drawW + 7;
+    }
+
     doc.setTextColor(249, 115, 22);
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(14);
-    doc.text(sanitizePdfText(organization.tradeName.toUpperCase()), margin, 11);
+    doc.text(sanitizePdfText(organization.tradeName.toUpperCase()), textStartX, 11);
 
     doc.setTextColor(255, 255, 255);
     doc.setFontSize(11);
@@ -256,7 +272,7 @@ export const StockAdjustmentModal: React.FC<StockAdjustmentModalProps> = ({
       validatedSlip.direction === 'ENTREE'
         ? `BORDEREAU D'ENTRÉE DE STOCK · ${validatedSlip.reference}`
         : `BORDEREAU DE SORTIE DE STOCK · ${validatedSlip.reference}`,
-      margin,
+      textStartX,
       18
     );
 
@@ -265,7 +281,7 @@ export const StockAdjustmentModal: React.FC<StockAdjustmentModalProps> = ({
     doc.setTextColor(203, 213, 225);
     doc.text(
       sanitizePdfText(`${organization.name} · NINEA : ${organization.taxId || '-'}`),
-      margin,
+      textStartX,
       25
     );
     doc.text(
@@ -397,16 +413,28 @@ export const StockAdjustmentModal: React.FC<StockAdjustmentModalProps> = ({
         {validatedSlip ? (
           /* VALIDATED PRINTABLE BORDEREAU SUMMARY */
           <div className="p-6 overflow-y-auto space-y-5">
-            <div className="bg-white text-slate-950 rounded-lg border border-slate-300 p-6 space-y-5">
+            <div
+              id="printable-stock-slip"
+              className="bg-white text-slate-950 rounded-lg border border-slate-300 p-6 space-y-5"
+            >
               {/* Document Header */}
               <div className="flex flex-wrap items-start justify-between gap-4 border-b-2 border-slate-950 pb-4">
-                <div>
-                  <div className="text-base font-extrabold uppercase tracking-tight text-slate-950">
-                    {organization.tradeName}
-                  </div>
-                  <div className="text-xs font-semibold text-slate-700">{organization.name}</div>
-                  <div className="text-[11px] text-slate-600 mt-0.5">
-                    {organization.address}, {organization.city} · Tél : {organization.phone}
+                <div className="flex items-start gap-3">
+                  {organization.logoUrl && isSafeOrganizationLogoUrl(organization.logoUrl) && (
+                    <img
+                      src={organization.logoUrl}
+                      alt={`Logo ${organization.tradeName}`}
+                      className="h-12 max-w-[130px] object-contain shrink-0"
+                    />
+                  )}
+                  <div>
+                    <div className="text-base font-extrabold uppercase tracking-tight text-slate-950">
+                      {organization.tradeName}
+                    </div>
+                    <div className="text-xs font-semibold text-slate-700">{organization.name}</div>
+                    <div className="text-[11px] text-slate-600 mt-0.5">
+                      {organization.address}, {organization.city} · Tél : {organization.phone}
+                    </div>
                   </div>
                 </div>
                 <div className="text-right">
@@ -513,7 +541,7 @@ export const StockAdjustmentModal: React.FC<StockAdjustmentModalProps> = ({
             <div className="no-print flex flex-wrap items-center justify-end gap-2.5">
               <button
                 type="button"
-                onClick={handleExportSlipPdf}
+                onClick={() => void handleExportSlipPdf()}
                 className="flex items-center gap-1.5 px-4 py-2 bg-slate-800 hover:bg-slate-700 border border-white/15 text-white text-xs font-semibold rounded-lg transition-colors"
               >
                 <FileDown className="w-4 h-4 text-emerald-400" />
@@ -542,16 +570,27 @@ export const StockAdjustmentModal: React.FC<StockAdjustmentModalProps> = ({
             <div className="p-5 overflow-y-auto flex-1 space-y-4">
               {/* Official Bordereau Document Header */}
               <div className="p-4 bg-slate-950 border border-white/15 rounded-xl flex flex-wrap items-start justify-between gap-4">
-                <div className="space-y-0.5">
-                  <div className="text-sm font-extrabold uppercase tracking-tight text-white">
-                    {organization.tradeName}
-                  </div>
-                  <div className="text-[11px] text-slate-400">
-                    {organization.name} · {organization.city}
-                    {organization.taxId ? ` · NINEA : ${organization.taxId}` : ''}
-                  </div>
-                  <div className="text-[11px] text-slate-500">
-                    Établi par : <span className="text-slate-200 font-medium">{currentUser.name}</span>
+                <div className="flex items-start gap-3">
+                  {organization.logoUrl && isSafeOrganizationLogoUrl(organization.logoUrl) && (
+                    <div className="bg-white rounded-md p-1.5 shrink-0">
+                      <img
+                        src={organization.logoUrl}
+                        alt={`Logo ${organization.tradeName}`}
+                        className="h-10 max-w-[100px] object-contain"
+                      />
+                    </div>
+                  )}
+                  <div className="space-y-0.5">
+                    <div className="text-sm font-extrabold uppercase tracking-tight text-white">
+                      {organization.tradeName}
+                    </div>
+                    <div className="text-[11px] text-slate-400">
+                      {organization.name} · {organization.city}
+                      {organization.taxId ? ` · NINEA : ${organization.taxId}` : ''}
+                    </div>
+                    <div className="text-[11px] text-slate-500">
+                      Établi par : <span className="text-slate-200 font-medium">{currentUser.name}</span>
+                    </div>
                   </div>
                 </div>
 

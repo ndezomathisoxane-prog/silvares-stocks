@@ -6,6 +6,7 @@ import {
   Lock,
   LogIn,
   Mail,
+  ShieldCheck,
 } from 'lucide-react';
 import { useBrandConfig } from '../../config/brand.config';
 import { useAuth } from '../../context/AuthContext';
@@ -28,6 +29,7 @@ export const LoginForm: React.FC<LoginFormProps> = ({
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
+  const [rememberMe, setRememberMe] = useState(false);
   const [touchedEmail, setTouchedEmail] = useState(false);
   const [touchedPassword, setTouchedPassword] = useState(false);
   const [isGoogleLoading, setIsGoogleLoading] = useState(false);
@@ -44,7 +46,7 @@ export const LoginForm: React.FC<LoginFormProps> = ({
     setServerErrorCode(null);
     setIsGoogleLoading(true);
     try {
-      const res = await loginWithGoogle();
+      const res = await loginWithGoogle(rememberMe);
       if (!res.ok) {
         setServerError(res.error || 'Échec de connexion avec Google.');
         setServerErrorCode(res.errorCode || null);
@@ -71,7 +73,7 @@ export const LoginForm: React.FC<LoginFormProps> = ({
       return;
     }
 
-    const res = await login(email, password);
+    const res = await login(email, password, rememberMe);
     if (!res.ok) {
       setServerError(res.error || 'Identifiants incorrects.');
     }
@@ -84,7 +86,7 @@ export const LoginForm: React.FC<LoginFormProps> = ({
           Connexion à votre espace
         </h2>
         <p className="text-xs sm:text-sm text-slate-400 mt-1">
-          Saisissez vos identifiants à chaque ouverture de l&apos;application pour accéder à votre espace.
+          Saisissez vos identifiants ou connectez-vous directement avec votre compte Google.
         </p>
       </div>
 
@@ -198,9 +200,33 @@ export const LoginForm: React.FC<LoginFormProps> = ({
           )}
         </div>
 
-        <p className="text-[11px] text-slate-400">
-          Par sécurité, aucune session n&apos;est conservée après la fermeture de l&apos;application.
-        </p>
+        <div className="space-y-1.5 pt-0.5">
+          <label className="inline-flex items-center gap-2.5 cursor-pointer select-none">
+            <input
+              id="login-remember-me"
+              type="checkbox"
+              checked={rememberMe}
+              onChange={(e) => setRememberMe(e.target.checked)}
+              className="w-4 h-4 rounded bg-slate-950 border-slate-700 accent-emerald-500 focus:ring-2 focus:ring-emerald-500/40"
+            />
+            <span className="text-xs sm:text-sm font-medium text-slate-200">
+              Se souvenir de moi
+            </span>
+          </label>
+          <p className="text-[11px] text-slate-400 flex items-start gap-1.5 leading-snug">
+            <ShieldCheck
+              className={`w-3.5 h-3.5 shrink-0 mt-0.5 ${
+                rememberMe ? 'text-emerald-400' : 'text-slate-500'
+              }`}
+              aria-hidden="true"
+            />
+            <span>
+              {rememberMe
+                ? 'Session chiffrée localement sur cet appareil (sans enregistrer votre mot de passe) pour éviter de ressaisir vos identifiants à chaque ouverture.'
+                : 'Session temporaire : vos identifiants seront demandés à la prochaine ouverture de l’application.'}
+            </span>
+          </p>
+        </div>
 
         <button
           type="submit"

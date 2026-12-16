@@ -35,6 +35,7 @@ export interface Organization {
   email: string;
   taxId: string; // NINEA / NIF / SIRET
   tradeRegister: string; // RCCM / RC
+  logoUrl?: string; // Logo de l'entreprise (Data URL ou URL https://) pour les bordereaux imprimés
   defaultCurrency: CurrencyCode;
   defaultVatRate: number;
   receiptFooter: string;

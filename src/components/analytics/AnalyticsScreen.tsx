@@ -28,6 +28,7 @@ import {
 import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import { getProductDisplayRef } from '../../utils/productReference';
+import { loadLogoForPdf } from '../../utils/organizationLogo';
 
 const sanitizePdfText = (value: string): string => value.replace(/[\u00A0\u202F]/g, ' ');
 
@@ -519,10 +520,25 @@ export const AnalyticsScreen: React.FC = () => {
       doc.setFillColor(10, 10, 14);
       doc.rect(0, 0, pageWidth, 32, 'F');
 
+      let textStartX = margin;
+      const pdfLogo = await loadLogoForPdf(organization.logoUrl);
+      if (pdfLogo) {
+        const maxH = 20;
+        const maxW = 34;
+        const ratio = Math.min(maxW / pdfLogo.width, maxH / pdfLogo.height);
+        const drawW = pdfLogo.width * ratio;
+        const drawH = pdfLogo.height * ratio;
+        const drawY = 6 + (maxH - drawH) / 2;
+        doc.setFillColor(255, 255, 255);
+        doc.roundedRect(margin, 5, drawW + 3, maxH + 2, 1.5, 1.5, 'F');
+        doc.addImage(pdfLogo.dataUrl, pdfLogo.format, margin + 1.5, drawY, drawW, drawH);
+        textStartX = margin + drawW + 7;
+      }
+
       doc.setTextColor(249, 115, 22);
       doc.setFont('helvetica', 'bold');
       doc.setFontSize(14);
-      doc.text(sanitizePdfText(organization.tradeName.toUpperCase()), margin, 11);
+      doc.text(sanitizePdfText(organization.tradeName.toUpperCase()), textStartX, 11);
 
       doc.setTextColor(255, 255, 255);
       doc.setFontSize(11);
@@ -532,7 +548,7 @@ export const AnalyticsScreen: React.FC = () => {
           : dataset === 'sales'
           ? 'RAPPORT ANALYTICS — PERFORMANCE DES VENTES'
           : 'RAPPORT ANALYTICS — STOCKS & PERFORMANCE DES VENTES';
-      doc.text(pdfTitle, margin, 18);
+      doc.text(pdfTitle, textStartX, 18);
 
       doc.setFont('helvetica', 'normal');
       doc.setFontSize(8.5);
@@ -541,12 +557,12 @@ export const AnalyticsScreen: React.FC = () => {
         sanitizePdfText(
           `${organization.name} · NINEA: ${organization.taxId || '-'} · Périmètre : ${scopeLabel}`
         ),
-        margin,
+        textStartX,
         24
       );
       doc.text(
         sanitizePdfText(`Période : ${periodLabels[period]}`),
-        margin,
+        textStartX,
         29
       );
 

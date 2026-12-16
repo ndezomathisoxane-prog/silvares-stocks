@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { Sale } from '../../types';
 import { useApp } from '../../context/AppContext';
+import { isSafeOrganizationLogoUrl } from '../../utils/organizationLogo';
 import { Printer, Share2, X, Check, Copy } from 'lucide-react';
 
 interface ReceiptModalProps {
@@ -133,6 +134,13 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({ sale, onClose }) => 
           >
             {/* Header info */}
             <div className="text-center pb-3 border-b border-dashed border-slate-300">
+              {organization.logoUrl && isSafeOrganizationLogoUrl(organization.logoUrl) && (
+                <img
+                  src={organization.logoUrl}
+                  alt={`Logo ${organization.tradeName}`}
+                  className="h-11 max-w-[130px] object-contain mx-auto mb-2"
+                />
+              )}
               <h2 className="font-extrabold text-sm uppercase tracking-wider text-slate-900">
                 {organization.tradeName}
               </h2>

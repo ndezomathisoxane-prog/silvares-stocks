@@ -5,6 +5,7 @@ import { getProductDisplayRef } from '../../utils/productReference';
 import { X, Printer, FileDown, ClipboardList, Layers, Loader2 } from 'lucide-react';
 import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
+import { isSafeOrganizationLogoUrl, loadLogoForPdf } from '../../utils/organizationLogo';
 
 interface InventoryPrintModalProps {
   filteredProducts: Product[];
@@ -69,7 +70,7 @@ export const InventoryPrintModal: React.FC<InventoryPrintModalProps> = ({
     window.print();
   };
 
-  const handleExportPdf = () => {
+  const handleExportPdf = async () => {
     setIsExportingPdf(true);
     try {
       const doc = new jsPDF({
@@ -85,10 +86,25 @@ export const InventoryPrintModal: React.FC<InventoryPrintModalProps> = ({
       doc.setFillColor(15, 23, 42);
       doc.rect(0, 0, pageWidth, 28, 'F');
 
+      let textStartX = 14;
+      const pdfLogo = await loadLogoForPdf(organization.logoUrl);
+      if (pdfLogo) {
+        const maxH = 18;
+        const maxW = 34;
+        const ratio = Math.min(maxW / pdfLogo.width, maxH / pdfLogo.height);
+        const drawW = pdfLogo.width * ratio;
+        const drawH = pdfLogo.height * ratio;
+        const drawY = 5 + (maxH - drawH) / 2;
+        doc.setFillColor(255, 255, 255);
+        doc.roundedRect(14, 4, drawW + 3, maxH + 2, 1.5, 1.5, 'F');
+        doc.addImage(pdfLogo.dataUrl, pdfLogo.format, 15.5, drawY, drawW, drawH);
+        textStartX = 14 + drawW + 7;
+      }
+
       doc.setTextColor(16, 185, 129);
       doc.setFontSize(14);
       doc.setFont('helvetica', 'bold');
-      doc.text(sanitizePdfText(organization.tradeName.toUpperCase()), 14, 11);
+      doc.text(sanitizePdfText(organization.tradeName.toUpperCase()), textStartX, 11);
 
       doc.setTextColor(255, 255, 255);
       doc.setFontSize(11);
@@ -96,7 +112,7 @@ export const InventoryPrintModal: React.FC<InventoryPrintModalProps> = ({
         sheetMode === 'counting'
           ? 'FEUILLE DE COMPTAGE INVENTAIRE PHYSIQUE'
           : 'ÉTAT VALORISÉ DE L’INVENTAIRE DES STOCKS',
-        14,
+        textStartX,
         18
       );
 
@@ -107,7 +123,7 @@ export const InventoryPrintModal: React.FC<InventoryPrintModalProps> = ({
         sanitizePdfText(
           `${organization.name} · NINEA: ${organization.taxId || '-'} · Périmètre: ${boutiqueLabel}`
         ),
-        14,
+        textStartX,
         24
       );
 
@@ -409,21 +425,30 @@ export const InventoryPrintModal: React.FC<InventoryPrintModalProps> = ({
           >
             {/* Document Header */}
             <div className="flex flex-wrap items-start justify-between gap-4 border-b-2 border-slate-900 pb-4">
-              <div>
-                <div className="text-lg font-extrabold tracking-tight text-slate-950 uppercase">
-                  {organization.tradeName}
-                </div>
-                <div className="text-xs font-semibold text-slate-700">{organization.name}</div>
-                <div className="text-[11px] text-slate-600 mt-0.5">
-                  {organization.address}, {organization.city} · Tél : {organization.phone}
-                </div>
-                {(organization.taxId || organization.tradeRegister) && (
-                  <div className="text-[10px] font-mono text-slate-500 mt-0.5">
-                    {organization.taxId ? `NINEA : ${organization.taxId}` : ''}
-                    {organization.taxId && organization.tradeRegister ? ' · ' : ''}
-                    {organization.tradeRegister ? `RCCM : ${organization.tradeRegister}` : ''}
-                  </div>
+              <div className="flex items-start gap-3.5">
+                {organization.logoUrl && isSafeOrganizationLogoUrl(organization.logoUrl) && (
+                  <img
+                    src={organization.logoUrl}
+                    alt={`Logo ${organization.tradeName}`}
+                    className="h-14 max-w-[140px] object-contain shrink-0"
+                  />
                 )}
+                <div>
+                  <div className="text-lg font-extrabold tracking-tight text-slate-950 uppercase">
+                    {organization.tradeName}
+                  </div>
+                  <div className="text-xs font-semibold text-slate-700">{organization.name}</div>
+                  <div className="text-[11px] text-slate-600 mt-0.5">
+                    {organization.address}, {organization.city} · Tél : {organization.phone}
+                  </div>
+                  {(organization.taxId || organization.tradeRegister) && (
+                    <div className="text-[10px] font-mono text-slate-500 mt-0.5">
+                      {organization.taxId ? `NINEA : ${organization.taxId}` : ''}
+                      {organization.taxId && organization.tradeRegister ? ' · ' : ''}
+                      {organization.tradeRegister ? `RCCM : ${organization.tradeRegister}` : ''}
+                    </div>
+                  )}
+                </div>
               </div>
 
               <div className="text-right">
