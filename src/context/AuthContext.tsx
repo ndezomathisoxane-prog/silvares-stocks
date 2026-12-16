@@ -17,11 +17,6 @@ import { googleDriveSignOut } from '../services/googleDriveService';
 import { ensureUserProfilesInFirestore } from '../services/firestoreSyncService';
 import { isValidJwtToken } from '../utils/authValidation';
 
-interface StoredSessionMeta {
-  user: AuthUser;
-  organisation: AuthOrganisation;
-}
-
 export interface AuthContextType {
   token: string | null;
   user: AuthUser | null;
@@ -32,8 +27,7 @@ export interface AuthContextType {
   lastRegistration: RegisterOrganizationPayload | null;
   login: (
     email: string,
-    password: string,
-    rememberMe?: boolean
+    password: string
   ) => Promise<{ ok: boolean; error?: string }>;
   loginWithGoogle: () => Promise<{ ok: boolean; error?: string; errorCode?: string }>;
   registerOrganization: (
@@ -45,73 +39,27 @@ export interface AuthContextType {
 
 const AuthContext = createContext<AuthContextType | null>(null);
 
-const LEGACY_DEMO_USER_IDS = new Set([
-  'u-demo-admin',
-  'u-demo-gerant',
-  'u-demo-vendeur',
-  'u-demo-suspendu',
-  'u1',
-  'u2',
-  'u3',
-  'u4',
-  'u5',
-]);
-
-function loadInitialSession(): { token: string | null; meta: StoredSessionMeta | null } {
-  const stores: Storage[] = [localStorage, sessionStorage];
-  for (const store of stores) {
-    try {
-      const savedToken = store.getItem(AUTH_STORAGE_KEYS.token);
-      const savedMetaRaw = store.getItem(AUTH_STORAGE_KEYS.session);
-      if (savedToken && savedMetaRaw && isValidJwtToken(savedToken)) {
-        const meta = JSON.parse(savedMetaRaw) as StoredSessionMeta;
-        if (
-          meta?.user?.id &&
-          meta?.organisation?.id &&
-          !(DEMO_MODE && LEGACY_DEMO_USER_IDS.has(meta.user.id))
-        ) {
-          return { token: savedToken, meta };
-        }
-      }
-      store.removeItem(AUTH_STORAGE_KEYS.token);
-      store.removeItem(AUTH_STORAGE_KEYS.session);
-    } catch {
-      store.removeItem(AUTH_STORAGE_KEYS.token);
-      store.removeItem(AUTH_STORAGE_KEYS.session);
-    }
-  }
-  return { token: null, meta: null };
-}
-
-function persistSession(
-  token: string,
-  meta: StoredSessionMeta,
-  rememberMe: boolean
-): void {
-  const target = rememberMe ? localStorage : sessionStorage;
-  const other = rememberMe ? sessionStorage : localStorage;
-
-  other.removeItem(AUTH_STORAGE_KEYS.token);
-  other.removeItem(AUTH_STORAGE_KEYS.session);
-
-  target.setItem(AUTH_STORAGE_KEYS.token, token);
-  target.setItem(AUTH_STORAGE_KEYS.session, JSON.stringify(meta));
-}
-
 function clearPersistedSession(): void {
-  localStorage.removeItem(AUTH_STORAGE_KEYS.token);
-  localStorage.removeItem(AUTH_STORAGE_KEYS.session);
-  sessionStorage.removeItem(AUTH_STORAGE_KEYS.token);
-  sessionStorage.removeItem(AUTH_STORAGE_KEYS.session);
+  try {
+    localStorage.removeItem(AUTH_STORAGE_KEYS.token);
+    localStorage.removeItem(AUTH_STORAGE_KEYS.session);
+    localStorage.removeItem(AUTH_STORAGE_KEYS.rememberedEmail);
+    sessionStorage.removeItem(AUTH_STORAGE_KEYS.token);
+    sessionStorage.removeItem(AUTH_STORAGE_KEYS.session);
+    sessionStorage.removeItem(AUTH_STORAGE_KEYS.rememberedEmail);
+  } catch {
+    // Ignore storage access errors
+  }
 }
 
 export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const initial = loadInitialSession();
-  const [token, setToken] = useState<string | null>(initial.token);
-  const [user, setUser] = useState<AuthUser | null>(initial.meta?.user || null);
-  const [organisation, setOrganisation] = useState<AuthOrganisation | null>(
-    initial.meta?.organisation || null
-  );
+  // Aucune session persistée : l'utilisateur doit saisir ses identifiants à chaque ouverture de l'app
+  const [token, setToken] = useState<string | null>(() => {
+    clearPersistedSession();
+    return null;
+  });
+  const [user, setUser] = useState<AuthUser | null>(null);
+  const [organisation, setOrganisation] = useState<AuthOrganisation | null>(null);
   const [isLoading, setIsLoading] = useState<boolean>(false);
   const [lastRegistration, setLastRegistration] = useState<RegisterOrganizationPayload | null>(null);
 
@@ -136,23 +84,14 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
   }, [token, logout]);
 
-  const login: AuthContextType['login'] = async (email, password, rememberMe = true) => {
+  const login: AuthContextType['login'] = async (email, password) => {
     setIsLoading(true);
     try {
       const response = await loginRequest({ email, password });
       if (!isValidJwtToken(response.token)) {
         return { ok: false, error: 'Jeton d’authentification invalide reçu du serveur.' };
       }
-      persistSession(
-        response.token,
-        { user: response.user, organisation: response.organisation },
-        rememberMe
-      );
-      if (rememberMe) {
-        localStorage.setItem(AUTH_STORAGE_KEYS.rememberedEmail, email.trim());
-      } else {
-        localStorage.removeItem(AUTH_STORAGE_KEYS.rememberedEmail);
-      }
+      clearPersistedSession();
       setLastRegistration(null);
       setToken(response.token);
       setUser(response.user);
@@ -174,12 +113,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       if (!isValidJwtToken(response.token)) {
         return { ok: false, error: 'Jeton d’authentification invalide reçu du serveur.' };
       }
-      persistSession(
-        response.token,
-        { user: response.user, organisation: response.organisation },
-        true
-      );
-      localStorage.setItem(AUTH_STORAGE_KEYS.rememberedEmail, payload.admin.email.trim());
+      clearPersistedSession();
       setLastRegistration(payload);
       setToken(response.token);
       setUser(response.user);
@@ -261,8 +195,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         })
       )}.${encodeB64(`firebase-${authUser.id}`)}`;
 
-      persistSession(sessionToken, { user: authUser, organisation: authOrg }, true);
-      localStorage.setItem(AUTH_STORAGE_KEYS.rememberedEmail, email);
+      clearPersistedSession();
       setLastRegistration(null);
       setToken(sessionToken);
       setUser(authUser);

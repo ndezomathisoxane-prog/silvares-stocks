@@ -2,8 +2,10 @@ import { getApp, getApps, initializeApp } from 'firebase/app';
 import {
   GoogleAuthProvider,
   User as FirebaseUser,
-  browserLocalPersistence,
+  browserPopupRedirectResolver,
   getAuth,
+  inMemoryPersistence,
+  initializeAuth,
   setPersistence,
   signInWithPopup,
 } from 'firebase/auth';
@@ -47,11 +49,27 @@ function createFirestoreDb() {
   }
 }
 
+function createAuthInstance() {
+  try {
+    return initializeAuth(firebaseApp, {
+      persistence: inMemoryPersistence,
+      popupRedirectResolver: browserPopupRedirectResolver,
+    });
+  } catch {
+    return getAuth(firebaseApp);
+  }
+}
+
 export const db = createFirestoreDb();
-export const auth = getAuth(firebaseApp);
+export const auth = createAuthInstance();
 auth.languageCode = 'fr';
-void setPersistence(auth, browserLocalPersistence).catch(() => {
-  // Fallback to default persistence if storage is restricted
+
+// Garantit qu'aucune session Firebase ne persiste après fermeture ou rechargement de l'application
+export const authPersistenceReady: Promise<void> = setPersistence(
+  auth,
+  inMemoryPersistence
+).catch(() => {
+  // Ignore if persistence is locked by environment
 });
 
 // Standard Google Sign-In provider (no restricted Drive scopes)

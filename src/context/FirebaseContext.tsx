@@ -1,6 +1,6 @@
 import React, { createContext, useContext, useEffect, useState } from 'react';
 import { User as FirebaseUser, onAuthStateChanged } from 'firebase/auth';
-import { auth, googleAccountSignIn } from '../services/firebase';
+import { auth, authPersistenceReady, googleAccountSignIn } from '../services/firebase';
 import {
   FirestoreWorkspaceDoc,
   ensureUserProfilesInFirestore,
@@ -28,15 +28,25 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({
   const [firestoreError, setFirestoreError] = useState<string | null>(null);
 
   useEffect(() => {
-    const unsubscribe = onAuthStateChanged(auth, (user) => {
-      setFirebaseUser(user);
-      setAuthReady(true);
-      if (!user) {
-        setWorkspaces([]);
-        setFirestoreError(null);
-      }
+    let active = true;
+    let unsubscribe: (() => void) | null = null;
+
+    void authPersistenceReady.then(() => {
+      if (!active) return;
+      unsubscribe = onAuthStateChanged(auth, (user) => {
+        setFirebaseUser(user);
+        setAuthReady(true);
+        if (!user) {
+          setWorkspaces([]);
+          setFirestoreError(null);
+        }
+      });
     });
-    return unsubscribe;
+
+    return () => {
+      active = false;
+      unsubscribe?.();
+    };
   }, []);
 
   // Only attach Firestore onSnapshot listener when auth is ready and user is authenticated

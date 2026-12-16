@@ -7,7 +7,6 @@ import {
   LogIn,
   Mail,
 } from 'lucide-react';
-import { AUTH_STORAGE_KEYS } from '../../config/auth.config';
 import { useBrandConfig } from '../../config/brand.config';
 import { useAuth } from '../../context/AuthContext';
 import { validateLoginIdentifier } from '../../utils/authValidation';
@@ -26,16 +25,9 @@ export const LoginForm: React.FC<LoginFormProps> = ({
   const { login, loginWithGoogle, isLoading } = useAuth();
   const brand = useBrandConfig();
 
-  const [email, setEmail] = useState(() => {
-    try {
-      return localStorage.getItem(AUTH_STORAGE_KEYS.rememberedEmail) || '';
-    } catch {
-      return '';
-    }
-  });
+  const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
-  const [rememberMe, setRememberMe] = useState(true);
   const [touchedEmail, setTouchedEmail] = useState(false);
   const [touchedPassword, setTouchedPassword] = useState(false);
   const [isGoogleLoading, setIsGoogleLoading] = useState(false);
@@ -79,7 +71,7 @@ export const LoginForm: React.FC<LoginFormProps> = ({
       return;
     }
 
-    const res = await login(email, password, rememberMe);
+    const res = await login(email, password);
     if (!res.ok) {
       setServerError(res.error || 'Identifiants incorrects.');
     }
@@ -92,7 +84,7 @@ export const LoginForm: React.FC<LoginFormProps> = ({
           Connexion à votre espace
         </h2>
         <p className="text-xs sm:text-sm text-slate-400 mt-1">
-          Saisissez vos identifiants ou connectez-vous directement avec votre compte Google.
+          Saisissez vos identifiants à chaque ouverture de l&apos;application pour accéder à votre espace.
         </p>
       </div>
 
@@ -105,7 +97,7 @@ export const LoginForm: React.FC<LoginFormProps> = ({
         />
       )}
 
-      <form onSubmit={handleSubmit} noValidate className="space-y-4">
+      <form onSubmit={handleSubmit} noValidate autoComplete="off" className="space-y-4">
         <div>
           <label
             htmlFor="login-identifier"
@@ -122,7 +114,7 @@ export const LoginForm: React.FC<LoginFormProps> = ({
               id="login-identifier"
               name="email"
               type="text"
-              autoComplete="username"
+              autoComplete="off"
               required
               value={email}
               onBlur={() => setTouchedEmail(true)}
@@ -173,7 +165,7 @@ export const LoginForm: React.FC<LoginFormProps> = ({
               id="login-password"
               name="password"
               type={showPassword ? 'text' : 'password'}
-              autoComplete="current-password"
+              autoComplete="off"
               required
               value={password}
               onBlur={() => setTouchedPassword(true)}
@@ -206,17 +198,9 @@ export const LoginForm: React.FC<LoginFormProps> = ({
           )}
         </div>
 
-        <div className="flex items-center justify-between pt-0.5">
-          <label className="inline-flex items-center gap-2.5 cursor-pointer select-none">
-            <input
-              type="checkbox"
-              checked={rememberMe}
-              onChange={(e) => setRememberMe(e.target.checked)}
-              className="w-4 h-4 rounded bg-slate-950 border-slate-700 accent-orange-500 focus:ring-2 focus:ring-emerald-500/40"
-            />
-            <span className="text-xs sm:text-sm text-slate-200">Se souvenir de moi</span>
-          </label>
-        </div>
+        <p className="text-[11px] text-slate-400">
+          Par sécurité, aucune session n&apos;est conservée après la fermeture de l&apos;application.
+        </p>
 
         <button
           type="submit"

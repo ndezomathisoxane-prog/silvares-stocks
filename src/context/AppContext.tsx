@@ -396,9 +396,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [isAuthenticated, setIsAuthenticated] = useState<boolean>(() => auth.isAuthenticated);
 
   const [currentUserId, setCurrentUserId] = useState<string>(() => {
-    if (auth.user?.id) return auth.user.id;
-    const savedAuth = localStorage.getItem(`${STORAGE_KEY_PREFIX}auth_user_id`);
-    return savedAuth || '';
+    try {
+      localStorage.removeItem(`${STORAGE_KEY_PREFIX}auth_user_id`);
+    } catch {
+      // Ignore storage access errors
+    }
+    return auth.user?.id || '';
   });
 
   const [products, setProducts] = useState<Product[]>(() => {
@@ -491,12 +494,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   }, [users]);
 
   useEffect(() => {
-    if (isAuthenticated) {
-      localStorage.setItem(`${STORAGE_KEY_PREFIX}auth_user_id`, currentUserId);
-    } else {
+    try {
       localStorage.removeItem(`${STORAGE_KEY_PREFIX}auth_user_id`);
+    } catch {
+      // Ignore storage access errors
     }
-  }, [isAuthenticated, currentUserId]);
+  }, [isAuthenticated]);
 
   useEffect(() => {
     localStorage.setItem(`${STORAGE_KEY_PREFIX}products`, JSON.stringify(products));
@@ -1202,6 +1205,18 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setCurrency(newOrg.defaultCurrency);
     setBoutiques([firstBoutique]);
     setUsers([adminUser]);
+    syncUserInDemoDirectory(
+      {
+        id: newOrg.id,
+        nom: newOrg.name,
+        secteur: newOrg.sector,
+        pays: newOrg.country,
+        ville: newOrg.city,
+        telephone: newOrg.phone,
+        devise: newOrg.defaultCurrency,
+      },
+      adminUser
+    );
     setSelectedBoutiqueId(firstBoutiqueId);
     setCurrentUserId(adminUserId);
     setIsAuthenticated(true);
