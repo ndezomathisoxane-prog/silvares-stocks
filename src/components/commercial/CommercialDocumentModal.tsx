@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useApp } from '../../context/AppContext';
 import {
   CommercialBillingMode,
@@ -6,21 +6,30 @@ import {
   CommercialDocStatus,
   CommercialDocType,
   CommercialDocument,
+  Product,
 } from '../../types';
-import { getProductDisplayRef } from '../../utils/productReference';
+import {
+  findExactProductMatch,
+  getProductDisplayRef,
+  matchesProductSearch,
+} from '../../utils/productReference';
 import {
   AlertCircle,
   ArrowRightLeft,
   Check,
   CheckCircle2,
   ChevronDown,
+  CornerDownLeft,
   FileCheck2,
   FileText,
   Info,
+  Keyboard,
   Lock,
   Plus,
   Printer,
+  RotateCcw,
   Save,
+  Search,
   Settings,
   Tag,
   Trash2,
@@ -34,6 +43,8 @@ export const DOC_TYPE_OPTIONS: { value: CommercialDocType; label: string; short:
   { value: 'COMMANDE', label: 'Bon de commande', short: 'BC' },
   { value: 'DEVIS', label: 'Devis / Proforma', short: 'DV' },
   { value: 'AVOIR', label: 'Facture d’avoir', short: 'AV' },
+  { value: 'RETOUR_CLIENT', label: 'Retour client', short: 'RC' },
+  { value: 'RETOUR_FOURNISSEUR', label: 'Retour fournisseur', short: 'RF' },
 ];
 
 export const DOC_STATUS_OPTIONS: { value: CommercialDocStatus; label: string }[] = [
@@ -50,6 +61,7 @@ const SHIPPING_OPTIONS = [
   'Retrait comptoir boutique',
   'Transporteur express',
   'Tournée véhicule société',
+  'Retour dépôt / SAV',
 ];
 
 const TARIFF_GRID_OPTIONS = [
@@ -58,6 +70,155 @@ const TARIFF_GRID_OPTIONS = [
   'Tarif Grossiste (-10%)',
   'Tarif VIP / Grand Compte (-15%)',
 ];
+
+const RETURN_REASONS = [
+  'Produit défectueux / Endommagé',
+  'Erreur de référence ou quantité',
+  'Produit périmé / Proche DLC',
+  'Invendu / Reprise commerciale',
+  'Avarie transport',
+  'Non conforme au bon de commande',
+];
+
+interface InlineProductPickerProps {
+  productId: string;
+  productReference?: string;
+  products: Product[];
+  onSelect: (productId: string) => void;
+}
+
+const InlineProductPicker: React.FC<InlineProductPickerProps> = ({
+  productId,
+  productReference,
+  products,
+  onSelect,
+}) => {
+  const [open, setOpen] = useState(false);
+  const [query, setQuery] = useState('');
+  const [activeIndex, setActiveIndex] = useState(0);
+  const containerRef = useRef<HTMLDivElement>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
+
+  const selectedProduct = useMemo(
+    () => products.find((p) => p.id === productId),
+    [products, productId]
+  );
+
+  const filtered = useMemo(() => {
+    const q = query.trim();
+    if (!q) return products.slice(0, 14);
+    return products.filter((p) => matchesProductSearch(p, q)).slice(0, 14);
+  }, [products, query]);
+
+  useEffect(() => {
+    setActiveIndex(0);
+  }, [query, open]);
+
+  useEffect(() => {
+    if (!open) return;
+    const handleOutside = (e: MouseEvent) => {
+      if (containerRef.current && !containerRef.current.contains(e.target as Node)) {
+        setOpen(false);
+        setQuery('');
+      }
+    };
+    document.addEventListener('mousedown', handleOutside);
+    return () => document.removeEventListener('mousedown', handleOutside);
+  }, [open]);
+
+  if (!open) {
+    return (
+      <button
+        type="button"
+        onClick={(e) => {
+          e.stopPropagation();
+          setOpen(true);
+          window.setTimeout(() => inputRef.current?.focus(), 0);
+        }}
+        title="Cliquer ou tabuler pour changer d'article au clavier"
+        className="w-full px-2 py-1 bg-slate-900 hover:bg-slate-800 border border-slate-700 hover:border-emerald-500/50 rounded text-[11px] font-mono text-left flex items-center justify-between gap-1 transition-colors"
+      >
+        <span className="truncate text-emerald-300">
+          {selectedProduct
+            ? getProductDisplayRef(selectedProduct)
+            : productReference || 'Libre / Manuel'}
+        </span>
+        <ChevronDown className="w-3 h-3 text-slate-500 shrink-0" />
+      </button>
+    );
+  }
+
+  return (
+    <div ref={containerRef} className="relative" onClick={(e) => e.stopPropagation()}>
+      <input
+        ref={inputRef}
+        type="text"
+        value={query}
+        onChange={(e) => setQuery(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === 'ArrowDown') {
+            e.preventDefault();
+            setActiveIndex((prev) => Math.min(filtered.length - 1, prev + 1));
+          } else if (e.key === 'ArrowUp') {
+            e.preventDefault();
+            setActiveIndex((prev) => Math.max(0, prev - 1));
+          } else if (e.key === 'Enter') {
+            e.preventDefault();
+            const exact = findExactProductMatch(products, query);
+            const target = exact || filtered[activeIndex];
+            if (target) {
+              onSelect(target.id);
+              setOpen(false);
+              setQuery('');
+            }
+          } else if (e.key === 'Escape') {
+            e.preventDefault();
+            setOpen(false);
+            setQuery('');
+          }
+        }}
+        placeholder="Réf / Nom..."
+        className="w-full px-2 py-1 bg-slate-950 border border-emerald-500 rounded text-[11px] font-mono text-white focus:outline-none"
+      />
+      <div className="absolute left-0 top-full mt-1 w-72 max-h-56 overflow-y-auto bg-slate-950 border border-slate-700 rounded-lg shadow-2xl z-40 divide-y divide-slate-800/70">
+        <button
+          type="button"
+          onClick={() => {
+            onSelect('');
+            setOpen(false);
+            setQuery('');
+          }}
+          className="w-full text-left px-2.5 py-1.5 text-[11px] text-slate-400 hover:bg-slate-800"
+        >
+          Ligne libre / Saisie manuelle
+        </button>
+        {filtered.map((p, idx) => (
+          <button
+            key={p.id}
+            type="button"
+            onMouseEnter={() => setActiveIndex(idx)}
+            onClick={() => {
+              onSelect(p.id);
+              setOpen(false);
+              setQuery('');
+            }}
+            className={`w-full text-left px-2.5 py-1.5 text-[11px] flex items-center justify-between gap-2 transition-colors ${
+              idx === activeIndex ? 'bg-emerald-500/20 text-white' : 'text-slate-200 hover:bg-slate-800/70'
+            }`}
+          >
+            <span className="truncate font-medium">{p.name}</span>
+            <span className="font-mono text-[10px] text-emerald-400 shrink-0">
+              {getProductDisplayRef(p)}
+            </span>
+          </button>
+        ))}
+        {filtered.length === 0 && (
+          <div className="px-3 py-2 text-[11px] text-slate-500">Aucun article trouvé</div>
+        )}
+      </div>
+    </div>
+  );
+};
 
 interface CommercialDocumentModalProps {
   existingDoc?: CommercialDocument | null;
@@ -83,10 +244,14 @@ export const CommercialDocumentModal: React.FC<CommercialDocumentModalProps> = (
     boutiques,
     selectedBoutiqueId,
     customers,
+    suppliers,
     users,
     products,
+    commercialDocuments,
+    purchaseOrders,
     currentUser,
     formatMoney,
+    getProductStockInBoutique,
     generateCommercialDocNumber,
     createCommercialDocument,
     updateCommercialDocument,
@@ -118,11 +283,18 @@ export const CommercialDocumentModal: React.FC<CommercialDocumentModalProps> = (
     return undefined;
   }, [existingDoc?.representativeId, initialRepId, activeReps]);
 
-  const [docType, setDocType] = useState<CommercialDocType>(
-    existingDoc?.docType || initialDocType
-  );
+  const resolvedInitialType = existingDoc?.docType || initialDocType;
+  const resolvedInitialBillingMode: CommercialBillingMode =
+    existingDoc?.billingMode ||
+    (resolvedInitialType === 'RETOUR_FOURNISSEUR'
+      ? 'FOURNISSEUR'
+      : initialRepId
+        ? 'COMMERCIAL'
+        : initialBillingMode);
+
+  const [docType, setDocType] = useState<CommercialDocType>(resolvedInitialType);
   const [docNumber, setDocNumber] = useState<string>(
-    existingDoc?.docNumber || generateCommercialDocNumber(existingDoc?.docType || initialDocType)
+    existingDoc?.docNumber || generateCommercialDocNumber(resolvedInitialType)
   );
   const [date, setDate] = useState<string>(
     existingDoc?.date || new Date().toISOString().slice(0, 10)
@@ -133,17 +305,24 @@ export const CommercialDocumentModal: React.FC<CommercialDocumentModalProps> = (
   );
   const [status, setStatus] = useState<CommercialDocStatus>(
     existingDoc?.status ||
-      ((existingDoc?.docType || initialDocType) === 'FACTURE' ? 'A_COMPTABILISER' : 'BROUILLON')
+      (resolvedInitialType === 'FACTURE' ? 'A_COMPTABILISER' : 'BROUILLON')
   );
-  const [billingMode, setBillingMode] = useState<CommercialBillingMode>(
-    existingDoc?.billingMode || (initialRepId ? 'COMMERCIAL' : initialBillingMode)
-  );
+  const [billingMode, setBillingMode] = useState<CommercialBillingMode>(resolvedInitialBillingMode);
   const [clientLookupBy, setClientLookupBy] = useState<'Nom' | 'Code'>('Nom');
   const [customerId, setCustomerId] = useState<string>(existingDoc?.customerId || '');
   const [customerCode, setCustomerCode] = useState<string>(existingDoc?.customerCode || '');
   const [customerName, setCustomerName] = useState<string>(
     existingDoc?.customerName ||
       (initialRep ? `Commercial · ${initialRep.name}` : '')
+  );
+  const [supplierId, setSupplierId] = useState<string>(existingDoc?.supplierId || '');
+  const [supplierName, setSupplierName] = useState<string>(existingDoc?.supplierName || '');
+  const [returnReason, setReturnReason] = useState<string>(existingDoc?.returnReason || '');
+  const [restockOnValidation, setRestockOnValidation] = useState<boolean>(
+    existingDoc?.restockOnValidation ?? true
+  );
+  const [sourceDocNumber, setSourceDocNumber] = useState<string>(
+    existingDoc?.sourceDocNumber || existingDoc?.transformedFromNumber || ''
   );
   const [representativeId, setRepresentativeId] = useState<string>(
     existingDoc?.representativeId || initialRep?.id || ''
@@ -160,7 +339,12 @@ export const CommercialDocumentModal: React.FC<CommercialDocumentModalProps> = (
   );
   const [headerNote, setHeaderNote] = useState<string>(existingDoc?.headerNote || '');
   const [shippingMethod, setShippingMethod] = useState<string>(
-    existingDoc?.shippingMethod || (initialRepId ? 'Enlèvement commercial / Dépôt' : '')
+    existingDoc?.shippingMethod ||
+      (initialRepId
+        ? 'Enlèvement commercial / Dépôt'
+        : resolvedInitialType === 'RETOUR_CLIENT' || resolvedInitialType === 'RETOUR_FOURNISSEUR'
+          ? 'Retour dépôt / SAV'
+          : '')
   );
   const [performedBy, setPerformedBy] = useState<string>(
     existingDoc?.performedBy || currentUser.name
@@ -187,31 +371,175 @@ export const CommercialDocumentModal: React.FC<CommercialDocumentModalProps> = (
     existingDoc ? existingDoc.grossWeight : ''
   );
 
-  // Sub-panel drawers triggered by top Sage-style toolbar
+  // Keyboard-first product omnisearch state
+  const [productQuery, setProductQuery] = useState('');
+  const [productDropdownOpen, setProductDropdownOpen] = useState(false);
+  const [highlightedProductIdx, setHighlightedProductIdx] = useState(0);
+  const productSearchContainerRef = useRef<HTMLDivElement>(null);
+  const productSearchInputRef = useRef<HTMLInputElement>(null);
+  const productOptionRefs = useRef<(HTMLButtonElement | null)[]>([]);
+  const qtyInputRefs = useRef<Record<string, HTMLInputElement | null>>({});
+
+  // Keyboard-searchable Client / Supplier selector state
+  const [partyQuery, setPartyQuery] = useState('');
+  const [partyDropdownOpen, setPartyDropdownOpen] = useState(false);
+  const [highlightedPartyIdx, setHighlightedPartyIdx] = useState(0);
+  const partySearchContainerRef = useRef<HTMLDivElement>(null);
+
+  // Sub-panel drawers triggered by top toolbar
   const [activeToolbarDrawer, setActiveToolbarDrawer] = useState<
     null | 'baremes' | 'informations' | 'pied' | 'functions' | 'transform'
   >(null);
   const [errorMessage, setErrorMessage] = useState('');
   const [successMessage, setSuccessMessage] = useState('');
   const [currentDocId, setCurrentDocId] = useState<string | undefined>(existingDoc?.id);
-  const [quickProductId, setQuickProductId] = useState<string>('');
+
+  const isReturnDoc =
+    docType === 'RETOUR_CLIENT' || docType === 'RETOUR_FOURNISSEUR' || docType === 'AVOIR';
+  const isSupplierMode = docType === 'RETOUR_FOURNISSEUR' || billingMode === 'FOURNISSEUR';
 
   // Auto-refresh docNumber if creating a new piece and docType changes
   useEffect(() => {
     if (!currentDocId) {
       setDocNumber(generateCommercialDocNumber(docType));
       setStatus(docType === 'FACTURE' ? 'A_COMPTABILISER' : 'BROUILLON');
+      if (docType === 'RETOUR_FOURNISSEUR' && billingMode !== 'FOURNISSEUR') {
+        handleSwitchBillingMode('FOURNISSEUR');
+      } else if (docType !== 'RETOUR_FOURNISSEUR' && billingMode === 'FOURNISSEUR') {
+        handleSwitchBillingMode('CLIENT');
+      }
+      if (
+        (docType === 'RETOUR_CLIENT' || docType === 'RETOUR_FOURNISSEUR') &&
+        !shippingMethod
+      ) {
+        setShippingMethod('Retour dépôt / SAV');
+      }
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [docType, currentDocId]);
+
+  const filteredQuickProducts = useMemo(() => {
+    const q = productQuery.trim();
+    if (!q) return products.slice(0, 15);
+    return products.filter((p) => matchesProductSearch(p, q)).slice(0, 15);
+  }, [products, productQuery]);
+
+  useEffect(() => {
+    setHighlightedProductIdx(0);
+  }, [productQuery]);
+
+  useEffect(() => {
+    const targetEl = productOptionRefs.current[highlightedProductIdx];
+    if (productDropdownOpen && targetEl) {
+      targetEl.scrollIntoView({ block: 'nearest' });
+    }
+  }, [highlightedProductIdx, productDropdownOpen]);
+
+  useEffect(() => {
+    const handleOutside = (e: MouseEvent) => {
+      if (
+        productSearchContainerRef.current &&
+        !productSearchContainerRef.current.contains(e.target as Node)
+      ) {
+        setProductDropdownOpen(false);
+      }
+      if (
+        partySearchContainerRef.current &&
+        !partySearchContainerRef.current.contains(e.target as Node)
+      ) {
+        setPartyDropdownOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleOutside);
+    return () => document.removeEventListener('mousedown', handleOutside);
+  }, []);
+
+  const filteredParties = useMemo(() => {
+    const q = partyQuery.trim().toLowerCase();
+    if (isSupplierMode) {
+      return suppliers
+        .filter(
+          (s) =>
+            !q ||
+            s.name.toLowerCase().includes(q) ||
+            s.code.toLowerCase().includes(q) ||
+            s.phone.toLowerCase().includes(q) ||
+            s.city.toLowerCase().includes(q)
+        )
+        .slice(0, 12);
+    }
+    return customers
+      .filter(
+        (c) =>
+          !q ||
+          c.name.toLowerCase().includes(q) ||
+          (c.code || '').toLowerCase().includes(q) ||
+          c.phone.toLowerCase().includes(q) ||
+          (c.city || '').toLowerCase().includes(q)
+      )
+      .slice(0, 12);
+  }, [isSupplierMode, suppliers, customers, partyQuery]);
+
+  useEffect(() => {
+    setHighlightedPartyIdx(0);
+  }, [partyQuery, isSupplierMode]);
 
   const selectedRep = useMemo(
     () => activeReps.find((u) => u.id === representativeId),
     [activeReps, representativeId]
   );
 
+  // Focus product search cleanly on new doc open for rapid keyboard workflow
+  useEffect(() => {
+    if (!existingDoc) {
+      const timer = window.setTimeout(() => {
+        productSearchInputRef.current?.focus();
+      }, 60);
+      return () => window.clearTimeout(timer);
+    }
+    return undefined;
+  }, [existingDoc]);
+
+  // Global keyboard shortcuts inside modal (F2, /, Alt+N, Ctrl+S, Esc)
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'F2') {
+        e.preventDefault();
+        productSearchInputRef.current?.focus();
+        productSearchInputRef.current?.select();
+        setProductDropdownOpen(true);
+        return;
+      }
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
+        e.preventDefault();
+        handleSaveDraft();
+        return;
+      }
+      if (e.altKey && e.key.toLowerCase() === 'n') {
+        e.preventDefault();
+        handleAddRow('');
+        return;
+      }
+      const target = e.target as HTMLElement | null;
+      const isEditable =
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT');
+      if (e.key === '/' && !isEditable) {
+        e.preventDefault();
+        productSearchInputRef.current?.focus();
+        setProductDropdownOpen(true);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  });
+
   const handleSelectCustomer = (custId: string) => {
     setCustomerId(custId);
+    setSupplierId('');
+    setSupplierName('');
     const cust = customers.find((c) => c.id === custId);
     if (cust) {
       setCustomerName(cust.name);
@@ -220,6 +548,24 @@ export const CommercialDocumentModal: React.FC<CommercialDocumentModalProps> = (
         setDestination(cust.city);
       }
     }
+    setPartyDropdownOpen(false);
+    setPartyQuery('');
+  };
+
+  const handleSelectSupplier = (supId: string) => {
+    setSupplierId(supId);
+    setCustomerId('');
+    const sup = suppliers.find((s) => s.id === supId);
+    if (sup) {
+      setSupplierName(sup.name);
+      setCustomerName(sup.name);
+      setCustomerCode(sup.code || '');
+      if (!destination && sup.city) {
+        setDestination(sup.city);
+      }
+    }
+    setPartyDropdownOpen(false);
+    setPartyQuery('');
   };
 
   const handleSelectRepresentative = (repId: string) => {
@@ -227,6 +573,8 @@ export const CommercialDocumentModal: React.FC<CommercialDocumentModalProps> = (
     const rep = activeReps.find((u) => u.id === repId);
     if (rep && billingMode === 'COMMERCIAL') {
       setCustomerId('');
+      setSupplierId('');
+      setSupplierName('');
       setCustomerCode(rep.username ? `@${rep.username}` : '');
       setCustomerName(`Commercial · ${rep.name}`);
       if (!affaire) setAffaire(`Dotation ${rep.name}`);
@@ -242,6 +590,8 @@ export const CommercialDocumentModal: React.FC<CommercialDocumentModalProps> = (
     setErrorMessage('');
     if (mode === 'COMMERCIAL') {
       setCustomerId('');
+      setSupplierId('');
+      setSupplierName('');
       if (selectedRep) {
         setCustomerName(`Commercial · ${selectedRep.name}`);
         setCustomerCode(selectedRep.username ? `@${selectedRep.username}` : '');
@@ -252,7 +602,22 @@ export const CommercialDocumentModal: React.FC<CommercialDocumentModalProps> = (
       } else {
         setCustomerName('');
       }
+    } else if (mode === 'FOURNISSEUR') {
+      if (!currentDocId && docType !== 'RETOUR_FOURNISSEUR') {
+        setDocType('RETOUR_FOURNISSEUR');
+      }
+      setCustomerId('');
+      if (suppliers[0]) {
+        handleSelectSupplier(suppliers[0].id);
+      } else {
+        setSupplierId('');
+        setSupplierName('');
+        setCustomerName('');
+        setCustomerCode('');
+      }
     } else {
+      setSupplierId('');
+      setSupplierName('');
       if (customers[0]) {
         handleSelectCustomer(customers[0].id);
       } else {
@@ -282,6 +647,14 @@ export const CommercialDocumentModal: React.FC<CommercialDocumentModalProps> = (
     };
   };
 
+  const getProductUnitPriceHT = (prod: Product): number => {
+    if (isSupplierMode) {
+      return prod.purchasePrice;
+    }
+    const vatRate = prod.vatRate ?? organization.defaultVatRate ?? 0;
+    return vatRate > 0 ? Math.round(prod.sellingPrice / (1 + vatRate / 100)) : prod.sellingPrice;
+  };
+
   const createLineFromProduct = (productId: string): CommercialDocItem => {
     const prod = products.find((p) => p.id === productId);
     const rowId = `citem-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
@@ -305,8 +678,7 @@ export const CommercialDocumentModal: React.FC<CommercialDocumentModalProps> = (
       };
     }
     const vatRate = prod.vatRate ?? organization.defaultVatRate ?? 0;
-    const unitPriceHT =
-      vatRate > 0 ? Math.round(prod.sellingPrice / (1 + vatRate / 100)) : prod.sellingPrice;
+    const unitPriceHT = getProductUnitPriceHT(prod);
     return recalculateItem({
       id: rowId,
       productId: prod.id,
@@ -322,16 +694,26 @@ export const CommercialDocumentModal: React.FC<CommercialDocumentModalProps> = (
       unitWeight: 0,
       totalHT: unitPriceHT,
       vatAmount: 0,
-      totalTTC: prod.sellingPrice,
+      totalTTC: unitPriceHT,
     });
   };
 
-  const handleAddRow = (productIdToAdd?: string) => {
-    const newLine = createLineFromProduct(productIdToAdd || quickProductId || '');
+  const handleAddRow = (productIdToAdd?: string, focusQty = true) => {
+    const newLine = createLineFromProduct(productIdToAdd || '');
     setItems((prev) => [...prev, newLine]);
     setSelectedRowId(newLine.id);
-    setQuickProductId('');
+    setProductQuery('');
+    setProductDropdownOpen(false);
     setErrorMessage('');
+    if (focusQty) {
+      window.setTimeout(() => {
+        const qtyInput = qtyInputRefs.current[newLine.id];
+        if (qtyInput) {
+          qtyInput.focus();
+          qtyInput.select();
+        }
+      }, 20);
+    }
   };
 
   const handleRemoveSelectedRow = () => {
@@ -350,10 +732,7 @@ export const CommercialDocumentModal: React.FC<CommercialDocumentModalProps> = (
           const prod = products.find((p) => p.id === patch.productId);
           if (prod) {
             const vatRate = prod.vatRate ?? organization.defaultVatRate ?? 0;
-            const unitPriceHT =
-              vatRate > 0
-                ? Math.round(prod.sellingPrice / (1 + vatRate / 100))
-                : prod.sellingPrice;
+            const unitPriceHT = getProductUnitPriceHT(prod);
             return recalculateItem({
               ...item,
               productId: prod.id,
@@ -366,10 +745,89 @@ export const CommercialDocumentModal: React.FC<CommercialDocumentModalProps> = (
               vatRate,
             });
           }
+          return recalculateItem({
+            ...item,
+            productId: '',
+            productReference: '',
+            sku: '',
+          });
         }
         return recalculateItem({ ...item, ...patch });
       })
     );
+  };
+
+  // Pre-fill items from an existing source document (Facture / BL / BC Fournisseur)
+  const sourceChoices = useMemo(() => {
+    if (isSupplierMode) {
+      return purchaseOrders
+        .filter((po) => po.status !== 'ANNULE')
+        .slice(0, 20)
+        .map((po) => ({
+          id: po.id,
+          number: po.orderNumber,
+          partyName: po.supplierName,
+          date: po.date,
+          kind: 'PO' as const,
+        }));
+    }
+    return commercialDocuments
+      .filter((d) => d.docType === 'FACTURE' || d.docType === 'BON_LIVRAISON')
+      .slice(0, 20)
+      .map((d) => ({
+        id: d.id,
+        number: d.docNumber,
+        partyName: d.customerName,
+        date: d.date,
+        kind: 'CDOC' as const,
+      }));
+  }, [isSupplierMode, purchaseOrders, commercialDocuments]);
+
+  const handleLoadFromSourceDoc = (sourceNum: string) => {
+    setSourceDocNumber(sourceNum);
+    if (!sourceNum) return;
+    if (isSupplierMode) {
+      const po = purchaseOrders.find((p) => p.orderNumber === sourceNum);
+      if (po) {
+        handleSelectSupplier(po.supplierId);
+        setBoutiqueId(po.boutiqueId);
+        const loadedItems: CommercialDocItem[] = po.items.map((pi, idx) =>
+          recalculateItem({
+            id: `citem-${Date.now()}-${idx}`,
+            productId: pi.productId,
+            productReference: pi.productReference,
+            sku: pi.sku,
+            designation: pi.productName,
+            unit: pi.unit,
+            quantity: pi.quantity,
+            unitPriceHT: pi.unitCost,
+            purchasePrice: pi.unitCost,
+            discountPercent: 0,
+            vatRate: pi.vatRate,
+            unitWeight: 0,
+            totalHT: 0,
+            vatAmount: 0,
+            totalTTC: 0,
+          })
+        );
+        setItems(loadedItems);
+        setSelectedRowId(loadedItems[0]?.id || null);
+      }
+    } else {
+      const src = commercialDocuments.find((d) => d.docNumber === sourceNum);
+      if (src) {
+        if (src.customerId) handleSelectCustomer(src.customerId);
+        else setCustomerName(src.customerName);
+        if (src.representativeId) setRepresentativeId(src.representativeId);
+        setBoutiqueId(src.boutiqueId);
+        const loadedItems = src.items.map((it, idx) => ({
+          ...it,
+          id: `citem-${Date.now()}-${idx}`,
+        }));
+        setItems(loadedItems);
+        setSelectedRowId(loadedItems[0]?.id || null);
+      }
+    }
   };
 
   const handleApplyTariffGrid = (grid: string) => {
@@ -406,11 +864,14 @@ export const CommercialDocumentModal: React.FC<CommercialDocumentModalProps> = (
   const persistDocument = (overrideStatus?: CommercialDocStatus): CommercialDocument | null => {
     setErrorMessage('');
     const validItems = items.filter((i) => i.designation.trim() && i.quantity > 0);
-    if (!customerName.trim()) {
+    const effectivePartyName = (isSupplierMode ? supplierName || customerName : customerName).trim();
+    if (!effectivePartyName) {
       setErrorMessage(
         billingMode === 'COMMERCIAL'
           ? 'Sélectionnez le commercial à facturer.'
-          : 'Sélectionnez ou saisissez un client.'
+          : isSupplierMode
+            ? 'Sélectionnez ou saisissez un fournisseur.'
+            : 'Sélectionnez ou saisissez un client.'
       );
       return null;
     }
@@ -433,9 +894,14 @@ export const CommercialDocumentModal: React.FC<CommercialDocumentModalProps> = (
         deliveryDateMode,
         status: finalStatus,
         billingMode,
-        customerId: customerId || undefined,
+        customerId: isSupplierMode ? undefined : customerId || undefined,
         customerCode: customerCode || undefined,
-        customerName: customerName.trim(),
+        customerName: effectivePartyName,
+        supplierId: isSupplierMode ? supplierId || undefined : undefined,
+        supplierName: isSupplierMode ? effectivePartyName : undefined,
+        returnReason: isReturnDoc ? returnReason.trim() || undefined : undefined,
+        restockOnValidation: isReturnDoc ? restockOnValidation : undefined,
+        sourceDocNumber: sourceDocNumber.trim() || undefined,
         representativeId: representativeId || undefined,
         representativeName: repName,
         boutiqueId,
@@ -471,9 +937,14 @@ export const CommercialDocumentModal: React.FC<CommercialDocumentModalProps> = (
       deliveryDateMode,
       status: finalStatus,
       billingMode,
-      customerId: customerId || undefined,
+      customerId: isSupplierMode ? undefined : customerId || undefined,
       customerCode: customerCode || undefined,
-      customerName: customerName.trim(),
+      customerName: effectivePartyName,
+      supplierId: isSupplierMode ? supplierId || undefined : undefined,
+      supplierName: isSupplierMode ? effectivePartyName : undefined,
+      returnReason: isReturnDoc ? returnReason.trim() || undefined : undefined,
+      restockOnValidation: isReturnDoc ? restockOnValidation : undefined,
+      sourceDocNumber: sourceDocNumber.trim() || undefined,
       representativeId: representativeId || undefined,
       representativeName: repName,
       boutiqueId,
@@ -528,7 +999,13 @@ export const CommercialDocumentModal: React.FC<CommercialDocumentModalProps> = (
     }
     setStatus(res.document.status);
     onSaved?.(res.document);
-    setSuccessMessage(`Pièce ${res.document.docNumber} validée et intégrée au suivi commercial.`);
+    setSuccessMessage(
+      docType === 'RETOUR_CLIENT'
+        ? `Retour client ${res.document.docNumber} validé (stock réintégré).`
+        : docType === 'RETOUR_FOURNISSEUR'
+          ? `Retour fournisseur ${res.document.docNumber} validé (stock sorti & avoir imputé).`
+          : `Pièce ${res.document.docNumber} validée et intégrée au suivi commercial.`
+    );
   };
 
   const handlePost = () => {
@@ -573,25 +1050,35 @@ export const CommercialDocumentModal: React.FC<CommercialDocumentModalProps> = (
   return (
     <div className="fixed inset-0 bg-slate-950/85 backdrop-blur-sm z-50 flex items-center justify-center p-2 sm:p-4 overflow-y-auto">
       <div className="bg-slate-900 border border-slate-700/80 rounded-xl max-w-6xl w-full shadow-2xl overflow-hidden my-4 flex flex-col max-h-[94vh]">
-        {/* Window Title Bar (Sage-inspired) */}
+        {/* Window Title Bar */}
         <div className="px-4 py-2.5 bg-slate-950 border-b border-slate-800 flex items-center justify-between gap-3">
           <div className="flex items-center gap-2.5 min-w-0">
-            <FileText className="w-4 h-4 text-emerald-400 shrink-0" />
+            {isReturnDoc ? (
+              <RotateCcw className="w-4 h-4 text-amber-400 shrink-0" />
+            ) : (
+              <FileText className="w-4 h-4 text-emerald-400 shrink-0" />
+            )}
             <h2 className="text-xs sm:text-sm font-bold text-white truncate">
               {currentTypeLabel} : {currentStatusLabel} N° {docNumber}
             </h2>
-            <span className="text-[11px] font-mono text-slate-400 hidden sm:inline">
-              ({billingMode === 'COMMERCIAL' ? 'Facturation Commercial' : 'Facturation Client'})
+            <span className="text-[11px] font-mono text-slate-400 hidden lg:inline">
+              (
+              {billingMode === 'COMMERCIAL'
+                ? 'Facturation Commercial'
+                : billingMode === 'FOURNISSEUR'
+                  ? 'Fournisseur'
+                  : 'Client'}
+              )
             </span>
           </div>
 
           <div className="flex items-center gap-2">
             {/* Quick Mode Toggle */}
-            <div className="hidden sm:flex items-center bg-slate-900 border border-slate-700 rounded-lg p-0.5 text-[11px]">
+            <div className="hidden md:flex items-center bg-slate-900 border border-slate-700 rounded-lg p-0.5 text-[11px]">
               <button
                 type="button"
                 onClick={() => handleSwitchBillingMode('CLIENT')}
-                className={`px-2.5 py-1 rounded-md font-semibold transition-colors ${
+                className={`px-2.5 py-1 rounded-md font-semibold transition-colors whitespace-nowrap ${
                   billingMode === 'CLIENT'
                     ? 'bg-emerald-500 text-slate-950'
                     : 'text-slate-400 hover:text-white'
@@ -602,13 +1089,24 @@ export const CommercialDocumentModal: React.FC<CommercialDocumentModalProps> = (
               <button
                 type="button"
                 onClick={() => handleSwitchBillingMode('COMMERCIAL')}
-                className={`px-2.5 py-1 rounded-md font-semibold transition-colors ${
+                className={`px-2.5 py-1 rounded-md font-semibold transition-colors whitespace-nowrap ${
                   billingMode === 'COMMERCIAL'
                     ? 'bg-emerald-500 text-slate-950'
                     : 'text-slate-400 hover:text-white'
                 }`}
               >
                 Facturer un Commercial
+              </button>
+              <button
+                type="button"
+                onClick={() => handleSwitchBillingMode('FOURNISSEUR')}
+                className={`px-2.5 py-1 rounded-md font-semibold transition-colors whitespace-nowrap ${
+                  billingMode === 'FOURNISSEUR'
+                    ? 'bg-amber-400 text-slate-950'
+                    : 'text-slate-400 hover:text-white'
+                }`}
+              >
+                Retour Fournisseur
               </button>
             </div>
             <button
@@ -622,7 +1120,7 @@ export const CommercialDocumentModal: React.FC<CommercialDocumentModalProps> = (
           </div>
         </div>
 
-        {/* Action Toolbar (Fonctions / Barèmes / Informations / Pied / Imprimer / Comptabiliser / Transformer / Valider / Expédition) */}
+        {/* Action Toolbar */}
         <div className="px-3 py-2 bg-slate-900 border-b border-slate-800 flex flex-wrap items-center gap-1.5 text-xs">
           <div className="relative">
             <button
@@ -637,7 +1135,7 @@ export const CommercialDocumentModal: React.FC<CommercialDocumentModalProps> = (
               <ChevronDown className="w-3 h-3 text-slate-400" />
             </button>
             {activeToolbarDrawer === 'functions' && (
-              <div className="absolute left-0 mt-1.5 w-60 bg-slate-950 border border-slate-700 rounded-lg shadow-2xl py-1 z-30">
+              <div className="absolute left-0 mt-1.5 w-64 bg-slate-950 border border-slate-700 rounded-lg shadow-2xl py-1 z-30">
                 <button
                   type="button"
                   onClick={() => {
@@ -662,14 +1160,24 @@ export const CommercialDocumentModal: React.FC<CommercialDocumentModalProps> = (
                 <button
                   type="button"
                   onClick={() => {
-                    handleSwitchBillingMode(
-                      billingMode === 'COMMERCIAL' ? 'CLIENT' : 'COMMERCIAL'
-                    );
+                    if (!currentDocId) setDocType('RETOUR_CLIENT');
+                    handleSwitchBillingMode('CLIENT');
                     setActiveToolbarDrawer(null);
                   }}
-                  className="w-full text-left px-3 py-2 text-xs text-emerald-400 hover:bg-slate-800"
+                  className="w-full text-left px-3 py-2 text-xs text-amber-300 hover:bg-slate-800"
                 >
-                  Basculer Client / Commercial
+                  Passer en Retour Client (RC)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (!currentDocId) setDocType('RETOUR_FOURNISSEUR');
+                    handleSwitchBillingMode('FOURNISSEUR');
+                    setActiveToolbarDrawer(null);
+                  }}
+                  className="w-full text-left px-3 py-2 text-xs text-amber-300 hover:bg-slate-800"
+                >
+                  Passer en Retour Fournisseur (RF)
                 </button>
               </div>
             )}
@@ -707,9 +1215,7 @@ export const CommercialDocumentModal: React.FC<CommercialDocumentModalProps> = (
 
           <button
             type="button"
-            onClick={() =>
-              setActiveToolbarDrawer((prev) => (prev === 'pied' ? null : 'pied'))
-            }
+            onClick={() => setActiveToolbarDrawer((prev) => (prev === 'pied' ? null : 'pied'))}
             className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border font-medium transition-colors ${
               activeToolbarDrawer === 'pied'
                 ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300'
@@ -754,7 +1260,7 @@ export const CommercialDocumentModal: React.FC<CommercialDocumentModalProps> = (
               <ChevronDown className="w-3 h-3 text-slate-400" />
             </button>
             {activeToolbarDrawer === 'transform' && (
-              <div className="absolute left-0 mt-1.5 w-60 bg-slate-950 border border-slate-700 rounded-lg shadow-2xl py-1 z-30">
+              <div className="absolute left-0 mt-1.5 w-64 bg-slate-950 border border-slate-700 rounded-lg shadow-2xl py-1 z-30">
                 {DOC_TYPE_OPTIONS.filter((opt) => opt.value !== docType).map((opt) => (
                   <button
                     key={opt.value}
@@ -791,7 +1297,7 @@ export const CommercialDocumentModal: React.FC<CommercialDocumentModalProps> = (
         </div>
 
         {/* Scrollable Content */}
-        <div className="flex-1 overflow-y-auto p-4 space-y-4">
+        <div className="flex-1 overflow-y-auto p-4 space-y-3.5">
           {/* Status / Error Alerts */}
           {errorMessage && (
             <div className="p-3 rounded-lg bg-rose-950/50 border border-rose-500/40 text-xs text-rose-200 flex items-center gap-2">
@@ -806,7 +1312,7 @@ export const CommercialDocumentModal: React.FC<CommercialDocumentModalProps> = (
             </div>
           )}
 
-          {/* Contextual Drawers from Toolbar (Barèmes / Informations / Pied) */}
+          {/* Contextual Drawers */}
           {activeToolbarDrawer === 'baremes' && (
             <div className="p-3.5 rounded-lg bg-slate-950 border border-emerald-500/30 grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
               <div>
@@ -841,7 +1347,7 @@ export const CommercialDocumentModal: React.FC<CommercialDocumentModalProps> = (
               </div>
               <div>
                 <label className="block text-[11px] font-semibold text-slate-400 mb-1">
-                  Acompte / Montant déjà réglé
+                  {isReturnDoc ? 'Remboursement / Avoir versé' : 'Acompte / Montant déjà réglé'}
                 </label>
                 <input
                   type="number"
@@ -891,15 +1397,16 @@ export const CommercialDocumentModal: React.FC<CommercialDocumentModalProps> = (
               </div>
               <div>
                 <label className="block text-[11px] font-semibold text-slate-400 mb-1">
-                  Mode de facturation
+                  Mode de gestion
                 </label>
                 <select
                   value={billingMode}
                   onChange={(e) => handleSwitchBillingMode(e.target.value as CommercialBillingMode)}
                   className="w-full px-2.5 py-1.5 bg-slate-900 border border-slate-700 rounded text-white"
                 >
-                  <option value="CLIENT">Facture Client (avec Commercial)</option>
+                  <option value="CLIENT">Client (avec Commercial)</option>
                   <option value="COMMERCIAL">Facturation directe au Commercial</option>
+                  <option value="FOURNISSEUR">Fournisseur (Retour / Avoir)</option>
                 </select>
               </div>
             </div>
@@ -920,39 +1427,18 @@ export const CommercialDocumentModal: React.FC<CommercialDocumentModalProps> = (
             </div>
           )}
 
-          {/* Sage-Inspired Document Header Grid (4 Rows x 3 Columns) */}
+          {/* Document Header Grid (4 Rows x 3 Columns) */}
           <div className="p-4 bg-slate-950/70 border border-slate-800 rounded-xl grid grid-cols-1 md:grid-cols-3 gap-x-5 gap-y-2.5 text-xs">
-            {/* Row 1 Col 1: Client / Commercial */}
+            {/* Row 1 Col 1: Client / Commercial / Fournisseur with Keyboard Search */}
             <div className="flex items-center gap-2">
               <label className="w-24 shrink-0 font-semibold text-slate-300">
-                {billingMode === 'COMMERCIAL' ? 'Commercial' : 'Client'}
+                {billingMode === 'COMMERCIAL'
+                  ? 'Commercial'
+                  : isSupplierMode
+                    ? 'Fournisseur'
+                    : 'Client'}
               </label>
-              {billingMode === 'CLIENT' ? (
-                <div className="flex-1 flex items-center gap-1 min-w-0">
-                  <select
-                    value={clientLookupBy}
-                    onChange={(e) => setClientLookupBy(e.target.value as 'Nom' | 'Code')}
-                    className="w-20 shrink-0 px-1.5 py-1.5 bg-slate-900 border border-slate-700 rounded text-[11px] text-slate-300"
-                  >
-                    <option value="Nom">Nom</option>
-                    <option value="Code">Numéro</option>
-                  </select>
-                  <select
-                    value={customerId}
-                    onChange={(e) => handleSelectCustomer(e.target.value)}
-                    className="flex-1 min-w-0 px-2 py-1.5 bg-slate-900 border border-slate-700 rounded text-white truncate"
-                  >
-                    <option value="">-- Sélectionner client --</option>
-                    {customers.map((c) => (
-                      <option key={c.id} value={c.id}>
-                        {clientLookupBy === 'Code'
-                          ? `${c.code || c.phone} · ${c.name}`
-                          : `${c.name}${c.code ? ` (${c.code})` : ''}`}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              ) : (
+              {billingMode === 'COMMERCIAL' ? (
                 <input
                   type="text"
                   value={customerName}
@@ -960,6 +1446,99 @@ export const CommercialDocumentModal: React.FC<CommercialDocumentModalProps> = (
                   placeholder="Nom du commercial facturé"
                   className="flex-1 min-w-0 px-2.5 py-1.5 bg-slate-900 border border-emerald-500/40 rounded text-white font-semibold"
                 />
+              ) : (
+                <div ref={partySearchContainerRef} className="flex-1 relative flex items-center gap-1 min-w-0">
+                  <select
+                    value={clientLookupBy}
+                    onChange={(e) => setClientLookupBy(e.target.value as 'Nom' | 'Code')}
+                    className="w-16 shrink-0 px-1 py-1.5 bg-slate-900 border border-slate-700 rounded text-[11px] text-slate-300"
+                  >
+                    <option value="Nom">Nom</option>
+                    <option value="Code">Code</option>
+                  </select>
+                  <div className="relative flex-1 min-w-0">
+                    <input
+                      type="text"
+                      value={
+                        partyDropdownOpen
+                          ? partyQuery
+                          : isSupplierMode
+                            ? supplierName || customerName
+                            : customerName
+                      }
+                      onFocus={() => {
+                        setPartyDropdownOpen(true);
+                        setPartyQuery('');
+                      }}
+                      onChange={(e) => {
+                        setPartyQuery(e.target.value);
+                        setPartyDropdownOpen(true);
+                      }}
+                      onKeyDown={(e) => {
+                        if (e.key === 'ArrowDown') {
+                          e.preventDefault();
+                          setPartyDropdownOpen(true);
+                          setHighlightedPartyIdx((prev) =>
+                            Math.min(filteredParties.length - 1, prev + 1)
+                          );
+                        } else if (e.key === 'ArrowUp') {
+                          e.preventDefault();
+                          setHighlightedPartyIdx((prev) => Math.max(0, prev - 1));
+                        } else if (e.key === 'Enter' && partyDropdownOpen) {
+                          e.preventDefault();
+                          const target = filteredParties[highlightedPartyIdx];
+                          if (target) {
+                            if (isSupplierMode) handleSelectSupplier(target.id);
+                            else handleSelectCustomer(target.id);
+                          }
+                        } else if (e.key === 'Escape') {
+                          setPartyDropdownOpen(false);
+                        }
+                      }}
+                      placeholder={
+                        isSupplierMode
+                          ? 'Taper fournisseur (↑↓)...'
+                          : 'Taper nom / code client (↑↓)...'
+                      }
+                      className="w-full px-2.5 py-1.5 bg-slate-900 border border-slate-700 focus:border-emerald-500 rounded text-white focus:outline-none truncate"
+                    />
+                    {partyDropdownOpen && (
+                      <div className="absolute left-0 right-0 top-full mt-1 max-h-56 overflow-y-auto bg-slate-950 border border-slate-700 rounded-lg shadow-2xl z-40 divide-y divide-slate-800/70">
+                        {filteredParties.map((p, idx) => (
+                          <button
+                            key={p.id}
+                            type="button"
+                            onMouseEnter={() => setHighlightedPartyIdx(idx)}
+                            onClick={() =>
+                              isSupplierMode
+                                ? handleSelectSupplier(p.id)
+                                : handleSelectCustomer(p.id)
+                            }
+                            className={`w-full text-left px-2.5 py-1.5 flex items-center justify-between gap-2 text-xs ${
+                              idx === highlightedPartyIdx
+                                ? 'bg-emerald-500/20 text-white'
+                                : 'text-slate-200 hover:bg-slate-800/60'
+                            }`}
+                          >
+                            <span className="truncate font-medium">
+                              {clientLookupBy === 'Code'
+                                ? `${p.code || p.phone} · ${p.name}`
+                                : p.name}
+                            </span>
+                            <span className="text-[10px] font-mono text-slate-400 shrink-0">
+                              {p.city || p.phone}
+                            </span>
+                          </button>
+                        ))}
+                        {filteredParties.length === 0 && (
+                          <div className="px-3 py-2 text-[11px] text-slate-500">
+                            Aucun résultat. Saisissez manuellement ou modifiez le filtre.
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                </div>
               )}
             </div>
 
@@ -982,7 +1561,7 @@ export const CommercialDocumentModal: React.FC<CommercialDocumentModalProps> = (
                   value={docType}
                   onChange={(e) => setDocType(e.target.value as CommercialDocType)}
                   disabled={Boolean(currentDocId)}
-                  className="w-24 shrink-0 px-1.5 py-1.5 bg-slate-900 border border-slate-700 rounded text-[11px] text-emerald-400 font-semibold disabled:opacity-60"
+                  className="w-28 shrink-0 px-1.5 py-1.5 bg-slate-900 border border-slate-700 rounded text-[11px] text-emerald-400 font-semibold disabled:opacity-60"
                 >
                   {DOC_TYPE_OPTIONS.map((opt) => (
                     <option key={opt.value} value={opt.value}>
@@ -1017,7 +1596,9 @@ export const CommercialDocumentModal: React.FC<CommercialDocumentModalProps> = (
 
             {/* Row 2 Col 2: Date livraison */}
             <div className="flex items-center gap-2">
-              <label className="w-24 shrink-0 font-semibold text-slate-300">Date livraison</label>
+              <label className="w-24 shrink-0 font-semibold text-slate-300">
+                {isReturnDoc ? 'Date retour' : 'Date livraison'}
+              </label>
               <div className="flex-1 flex items-center gap-1 min-w-0">
                 <select
                   value={deliveryDateMode}
@@ -1146,34 +1727,199 @@ export const CommercialDocumentModal: React.FC<CommercialDocumentModalProps> = (
             </div>
           </div>
 
-          {/* Lines Toolbar: Quick product picker + Nouveau / Supprimer / Enregistrer */}
-          <div className="bg-slate-950/70 border border-slate-800 rounded-xl overflow-hidden">
-            <div className="px-3.5 py-2.5 bg-slate-900 border-b border-slate-800 flex flex-wrap items-center justify-between gap-2 text-xs">
-              <div className="flex flex-wrap items-center gap-2 flex-1 min-w-[240px]">
-                <select
-                  value={quickProductId}
-                  onChange={(e) => {
-                    const pid = e.target.value;
-                    if (pid) {
-                      handleAddRow(pid);
-                    }
-                  }}
-                  className="flex-1 max-w-md px-3 py-1.5 bg-slate-950 border border-slate-700 rounded-lg text-xs text-white"
-                >
-                  <option value="">+ Ajouter un article du catalogue (Référence / Nom)...</option>
-                  {products.map((p) => (
-                    <option key={p.id} value={p.id}>
-                      [{getProductDisplayRef(p)}] {p.name} — {formatMoney(p.sellingPrice)}
+          {/* Dedicated Return Parameters Strip when processing Client or Supplier Return */}
+          {isReturnDoc && (
+            <div className="p-3.5 bg-amber-950/20 border border-amber-500/30 rounded-xl grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
+              <div>
+                <label className="block text-[11px] font-semibold text-amber-300 mb-1">
+                  Motif du retour ({docType === 'RETOUR_FOURNISSEUR' ? 'Fournisseur' : 'Client'})
+                </label>
+                <div className="flex gap-1.5">
+                  <select
+                    value={RETURN_REASONS.includes(returnReason) ? returnReason : ''}
+                    onChange={(e) => {
+                      if (e.target.value) setReturnReason(e.target.value);
+                    }}
+                    className="w-36 shrink-0 px-2 py-1.5 bg-slate-900 border border-slate-700 rounded text-[11px] text-slate-200"
+                  >
+                    <option value="">Motif rapide...</option>
+                    {RETURN_REASONS.map((r) => (
+                      <option key={r} value={r}>
+                        {r}
+                      </option>
+                    ))}
+                  </select>
+                  <input
+                    type="text"
+                    value={returnReason}
+                    onChange={(e) => setReturnReason(e.target.value)}
+                    placeholder="Préciser le motif..."
+                    className="flex-1 min-w-0 px-2.5 py-1.5 bg-slate-900 border border-slate-700 rounded text-white"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-semibold text-amber-300 mb-1">
+                  Pièce d&apos;origine (reprise articles auto)
+                </label>
+                <div className="flex gap-1.5">
+                  <select
+                    value={sourceDocNumber}
+                    onChange={(e) => handleLoadFromSourceDoc(e.target.value)}
+                    className="flex-1 min-w-0 px-2.5 py-1.5 bg-slate-900 border border-slate-700 rounded text-white"
+                  >
+                    <option value="">
+                      {isSupplierMode
+                        ? '-- Importer depuis BC fournisseur --'
+                        : '-- Importer depuis Facture / BL --'}
                     </option>
-                  ))}
-                </select>
+                    {sourceChoices.map((sc) => (
+                      <option key={sc.id} value={sc.number}>
+                        {sc.number} · {sc.partyName} ({new Date(sc.date).toLocaleDateString('fr-FR')})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              <div className="flex items-end pb-1">
+                <label className="flex items-center gap-2 cursor-pointer select-none text-slate-200">
+                  <input
+                    type="checkbox"
+                    checked={restockOnValidation}
+                    onChange={(e) => setRestockOnValidation(e.target.checked)}
+                    className="w-4 h-4 rounded border-slate-600 bg-slate-900 text-emerald-500 focus:ring-emerald-500"
+                  />
+                  <span>
+                    {docType === 'RETOUR_FOURNISSEUR'
+                      ? 'Déduire les articles retournés du stock (-)'
+                      : 'Réintégrer les articles retournés en stock (+)'}
+                  </span>
+                </label>
+              </div>
+            </div>
+          )}
+
+          {/* Lines Toolbar with Keyboard-First Product Search */}
+          <div className="bg-slate-950/70 border border-slate-800 rounded-xl overflow-visible">
+            <div className="px-3.5 py-2.5 bg-slate-900 border-b border-slate-800 rounded-t-xl flex flex-wrap items-center justify-between gap-2 text-xs">
+              <div
+                ref={productSearchContainerRef}
+                className="relative flex-1 min-w-[280px] max-w-2xl"
+              >
+                <div className="relative flex items-center">
+                  <Search className="w-3.5 h-3.5 text-emerald-400 absolute left-3 pointer-events-none" />
+                  <input
+                    ref={productSearchInputRef}
+                    type="text"
+                    value={productQuery}
+                    onFocus={() => setProductDropdownOpen(true)}
+                    onChange={(e) => {
+                      setProductQuery(e.target.value);
+                      setProductDropdownOpen(true);
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === 'ArrowDown') {
+                        e.preventDefault();
+                        setProductDropdownOpen(true);
+                        setHighlightedProductIdx((prev) =>
+                          Math.min(filteredQuickProducts.length - 1, prev + 1)
+                        );
+                      } else if (e.key === 'ArrowUp') {
+                        e.preventDefault();
+                        setProductDropdownOpen(true);
+                        setHighlightedProductIdx((prev) => Math.max(0, prev - 1));
+                      } else if (e.key === 'Enter') {
+                        e.preventDefault();
+                        const exact = findExactProductMatch(products, productQuery);
+                        const chosen = exact || filteredQuickProducts[highlightedProductIdx];
+                        if (chosen) {
+                          handleAddRow(chosen.id, true);
+                        }
+                      } else if (e.key === 'Escape') {
+                        e.preventDefault();
+                        setProductDropdownOpen(false);
+                      }
+                    }}
+                    placeholder="Rechercher produit au clavier : Réf, Code-barres, Nom... (F2 · ↑↓ · Entrée)"
+                    className="w-full pl-8 pr-20 py-2 bg-slate-950 border border-emerald-500/40 focus:border-emerald-400 rounded-lg text-xs text-white placeholder-slate-400 focus:outline-none focus:ring-1 focus:ring-emerald-500/40"
+                  />
+                  <span className="absolute right-2 inline-flex items-center gap-1 text-[10px] font-mono text-slate-400 pointer-events-none">
+                    <CornerDownLeft className="w-3 h-3 text-emerald-400" />
+                    <span>F2</span>
+                  </span>
+                </div>
+
+                {productDropdownOpen && (
+                  <div className="absolute left-0 right-0 top-full mt-1 max-h-72 overflow-y-auto bg-slate-950 border border-emerald-500/40 rounded-lg shadow-2xl z-40 divide-y divide-slate-800/70">
+                    {filteredQuickProducts.map((p, idx) => {
+                      const stockQty = getProductStockInBoutique(p.id, boutiqueId);
+                      const isActive = idx === highlightedProductIdx;
+                      const displayPrice = isSupplierMode ? p.purchasePrice : p.sellingPrice;
+                      return (
+                        <button
+                          key={p.id}
+                          ref={(el) => {
+                            productOptionRefs.current[idx] = el;
+                          }}
+                          type="button"
+                          onMouseEnter={() => setHighlightedProductIdx(idx)}
+                          onClick={() => handleAddRow(p.id, true)}
+                          className={`w-full text-left px-3 py-2 flex items-center justify-between gap-3 transition-colors ${
+                            isActive
+                              ? 'bg-emerald-500/20 text-white'
+                              : 'text-slate-200 hover:bg-slate-900'
+                          }`}
+                        >
+                          <div className="flex items-center gap-2.5 min-w-0">
+                            <span className="font-mono text-[11px] font-bold text-emerald-400 shrink-0">
+                              [{getProductDisplayRef(p)}]
+                            </span>
+                            <div className="min-w-0">
+                              <div className="font-semibold truncate">{p.name}</div>
+                              <div className="text-[10px] text-slate-400 truncate">
+                                {p.category}
+                                {p.barcode ? ` · CB: ${p.barcode}` : ''}
+                              </div>
+                            </div>
+                          </div>
+
+                          <div className="flex items-center gap-4 shrink-0 font-mono tabular-nums text-[11px]">
+                            <span
+                              className={
+                                stockQty <= 0
+                                  ? 'text-rose-400'
+                                  : stockQty <= p.minThreshold
+                                    ? 'text-amber-400'
+                                    : 'text-slate-400'
+                              }
+                            >
+                              Stock: {stockQty} {p.unit}
+                            </span>
+                            <span className="font-bold text-emerald-300 w-24 text-right">
+                              {formatMoney(displayPrice)}
+                            </span>
+                          </div>
+                        </button>
+                      );
+                    })}
+
+                    {filteredQuickProducts.length === 0 && (
+                      <div className="px-3 py-4 text-center text-xs text-slate-500">
+                        Aucun article correspondant à &laquo; {productQuery} &raquo;. Appuyez sur Alt+N pour créer une ligne libre.
+                      </div>
+                    )}
+                  </div>
+                )}
               </div>
 
               <div className="flex items-center gap-1.5">
                 <button
                   type="button"
                   onClick={() => handleAddRow('')}
-                  className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-emerald-500/40 text-emerald-300 font-semibold transition-colors"
+                  title="Ajouter une ligne libre (Alt+N)"
+                  className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-emerald-500/40 text-emerald-300 font-semibold transition-colors whitespace-nowrap"
                 >
                   <Plus className="w-3.5 h-3.5" />
                   <span>Nouveau</span>
@@ -1182,7 +1928,7 @@ export const CommercialDocumentModal: React.FC<CommercialDocumentModalProps> = (
                   type="button"
                   onClick={handleRemoveSelectedRow}
                   disabled={items.length === 0}
-                  className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-rose-950/50 disabled:opacity-40 border border-slate-700 text-rose-300 font-medium transition-colors"
+                  className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-rose-950/50 disabled:opacity-40 border border-slate-700 text-rose-300 font-medium transition-colors whitespace-nowrap"
                 >
                   <Trash2 className="w-3.5 h-3.5" />
                   <span>Supprimer</span>
@@ -1190,7 +1936,8 @@ export const CommercialDocumentModal: React.FC<CommercialDocumentModalProps> = (
                 <button
                   type="button"
                   onClick={handleSaveDraft}
-                  className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-600 text-white font-semibold transition-colors"
+                  title="Enregistrer (Ctrl+S)"
+                  className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-600 text-white font-semibold transition-colors whitespace-nowrap"
                 >
                   <Save className="w-3.5 h-3.5 text-emerald-400" />
                   <span>Enregistrer</span>
@@ -1199,14 +1946,16 @@ export const CommercialDocumentModal: React.FC<CommercialDocumentModalProps> = (
             </div>
 
             {/* Editable Lines Table */}
-            <div className="overflow-x-auto max-h-72">
+            <div className="overflow-x-auto max-h-72 rounded-b-xl">
               <table className="w-full text-left border-collapse text-xs">
                 <thead className="sticky top-0 bg-slate-900 border-b border-slate-800 text-[11px] text-slate-400 uppercase font-semibold z-10">
                   <tr>
-                    <th className="py-2 px-3 w-36">Référence article</th>
+                    <th className="py-2 px-3 w-40">Référence article</th>
                     <th className="py-2 px-3 min-w-[200px]">Désignation</th>
                     <th className="py-2 px-2 w-20 text-right">Qté</th>
-                    <th className="py-2 px-2 w-28 text-right">P.U. HT</th>
+                    <th className="py-2 px-2 w-28 text-right">
+                      {isSupplierMode ? 'P.U. Achat HT' : 'P.U. HT'}
+                    </th>
                     <th className="py-2 px-2 w-20 text-right">Rem. %</th>
                     <th className="py-2 px-2 w-20 text-right">TVA %</th>
                     <th className="py-2 px-3 w-28 text-right">Montant HT</th>
@@ -1226,20 +1975,12 @@ export const CommercialDocumentModal: React.FC<CommercialDocumentModalProps> = (
                         }`}
                       >
                         <td className="py-1.5 px-2">
-                          <select
-                            value={row.productId}
-                            onChange={(e) =>
-                              handleUpdateRow(row.id, { productId: e.target.value })
-                            }
-                            className="w-full px-2 py-1 bg-slate-900 border border-slate-700 rounded text-[11px] font-mono text-emerald-300"
-                          >
-                            <option value="">Libre / Manuel</option>
-                            {products.map((p) => (
-                              <option key={p.id} value={p.id}>
-                                {getProductDisplayRef(p)}
-                              </option>
-                            ))}
-                          </select>
+                          <InlineProductPicker
+                            productId={row.productId}
+                            productReference={row.productReference}
+                            products={products}
+                            onSelect={(pid) => handleUpdateRow(row.id, { productId: pid })}
+                          />
                         </td>
                         <td className="py-1.5 px-2">
                           <input
@@ -1249,11 +1990,14 @@ export const CommercialDocumentModal: React.FC<CommercialDocumentModalProps> = (
                               handleUpdateRow(row.id, { designation: e.target.value })
                             }
                             placeholder="Désignation article ou prestation..."
-                            className="w-full px-2 py-1 bg-slate-900 border border-slate-700 rounded text-white"
+                            className="w-full px-2 py-1 bg-slate-900 border border-slate-700 focus:border-emerald-500 rounded text-white focus:outline-none"
                           />
                         </td>
                         <td className="py-1.5 px-2">
                           <input
+                            ref={(el) => {
+                              qtyInputRefs.current[row.id] = el;
+                            }}
                             type="number"
                             min={0}
                             step={1}
@@ -1261,7 +2005,14 @@ export const CommercialDocumentModal: React.FC<CommercialDocumentModalProps> = (
                             onChange={(e) =>
                               handleUpdateRow(row.id, { quantity: Number(e.target.value) || 0 })
                             }
-                            className="w-full px-2 py-1 bg-slate-900 border border-slate-700 rounded text-right font-mono text-white"
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter') {
+                                e.preventDefault();
+                                productSearchInputRef.current?.focus();
+                                setProductDropdownOpen(true);
+                              }
+                            }}
+                            className="w-full px-2 py-1 bg-slate-900 border border-slate-700 focus:border-emerald-500 rounded text-right font-mono tabular-nums text-white focus:outline-none"
                           />
                         </td>
                         <td className="py-1.5 px-2">
@@ -1274,7 +2025,14 @@ export const CommercialDocumentModal: React.FC<CommercialDocumentModalProps> = (
                                 unitPriceHT: Number(e.target.value) || 0,
                               })
                             }
-                            className="w-full px-2 py-1 bg-slate-900 border border-slate-700 rounded text-right font-mono text-white"
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter') {
+                                e.preventDefault();
+                                productSearchInputRef.current?.focus();
+                                setProductDropdownOpen(true);
+                              }
+                            }}
+                            className="w-full px-2 py-1 bg-slate-900 border border-slate-700 focus:border-emerald-500 rounded text-right font-mono tabular-nums text-white focus:outline-none"
                           />
                         </td>
                         <td className="py-1.5 px-2">
@@ -1289,7 +2047,14 @@ export const CommercialDocumentModal: React.FC<CommercialDocumentModalProps> = (
                                 discountPercent: Number(e.target.value) || 0,
                               })
                             }
-                            className="w-full px-2 py-1 bg-slate-900 border border-slate-700 rounded text-right font-mono text-amber-300"
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter') {
+                                e.preventDefault();
+                                productSearchInputRef.current?.focus();
+                                setProductDropdownOpen(true);
+                              }
+                            }}
+                            className="w-full px-2 py-1 bg-slate-900 border border-slate-700 focus:border-emerald-500 rounded text-right font-mono tabular-nums text-amber-300 focus:outline-none"
                           />
                         </td>
                         <td className="py-1.5 px-2">
@@ -1302,7 +2067,14 @@ export const CommercialDocumentModal: React.FC<CommercialDocumentModalProps> = (
                             onChange={(e) =>
                               handleUpdateRow(row.id, { vatRate: Number(e.target.value) || 0 })
                             }
-                            className="w-full px-2 py-1 bg-slate-900 border border-slate-700 rounded text-right font-mono text-slate-300"
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter') {
+                                e.preventDefault();
+                                productSearchInputRef.current?.focus();
+                                setProductDropdownOpen(true);
+                              }
+                            }}
+                            className="w-full px-2 py-1 bg-slate-900 border border-slate-700 focus:border-emerald-500 rounded text-right font-mono tabular-nums text-slate-300 focus:outline-none"
                           />
                         </td>
                         <td className="py-1.5 px-3 text-right font-mono tabular-nums text-slate-200">
@@ -1331,7 +2103,7 @@ export const CommercialDocumentModal: React.FC<CommercialDocumentModalProps> = (
                   {items.length === 0 && (
                     <tr>
                       <td colSpan={9} className="py-8 text-center text-xs text-slate-500">
-                        Aucune ligne article. Sélectionnez un produit ci-dessus ou cliquez sur « Nouveau ».
+                        Tapez une référence, un code-barres ou un nom d&apos;article dans la barre ci-dessus (ou appuyez sur <span className="font-mono text-emerald-400">F2</span>) puis validez avec <span className="font-mono text-emerald-400">Entrée</span>.
                       </td>
                     </tr>
                   )}
@@ -1340,7 +2112,7 @@ export const CommercialDocumentModal: React.FC<CommercialDocumentModalProps> = (
             </div>
           </div>
 
-          {/* Bottom Summary Cards (Poids net/brut & Total HT/TVA/TTC) */}
+          {/* Bottom Summary Cards */}
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
             <div className="p-3.5 rounded-xl bg-slate-950/70 border border-slate-800 grid grid-cols-2 gap-3">
               <div>
@@ -1382,7 +2154,9 @@ export const CommercialDocumentModal: React.FC<CommercialDocumentModalProps> = (
                 />
               </div>
               <div>
-                <label className="block text-[11px] text-slate-400 mb-1">Acompte / Réglé</label>
+                <label className="block text-[11px] text-slate-400 mb-1">
+                  {isReturnDoc ? 'Remboursement effectué' : 'Acompte / Réglé'}
+                </label>
                 <input
                   type="number"
                   min={0}
@@ -1415,13 +2189,19 @@ export const CommercialDocumentModal: React.FC<CommercialDocumentModalProps> = (
                 </span>
               </div>
               <div className="flex justify-between items-center pt-2 border-t border-slate-800">
-                <span className="font-bold text-white">Total TTC</span>
-                <span className="text-base font-extrabold font-mono text-emerald-400 tabular-nums">
+                <span className="font-bold text-white">
+                  {isReturnDoc ? 'Total Avoir / Retour TTC' : 'Total TTC'}
+                </span>
+                <span
+                  className={`text-base font-extrabold font-mono tabular-nums ${
+                    isReturnDoc ? 'text-amber-400' : 'text-emerald-400'
+                  }`}
+                >
                   {formatMoney(totals.totalTTC)}
                 </span>
               </div>
               <div className="flex justify-between items-center text-[11px] text-slate-400">
-                <span>Net à payer</span>
+                <span>{isReturnDoc ? 'Solde avoir / à rembourser' : 'Net à payer'}</span>
                 <span className="font-mono font-bold text-white tabular-nums">
                   {formatMoney(totals.netToPay)}
                 </span>
@@ -1432,9 +2212,15 @@ export const CommercialDocumentModal: React.FC<CommercialDocumentModalProps> = (
 
         {/* Footer Action Bar */}
         <div className="px-4 py-3 bg-slate-950 border-t border-slate-800 flex flex-wrap items-center justify-between gap-3 text-xs">
-          <div className="text-[11px] text-slate-400">
-            {items.length} ligne(s) ·{' '}
-            {selectedRep ? `Représentant : ${selectedRep.name}` : 'Aucun commercial affecté'}
+          <div className="flex flex-wrap items-center gap-3 text-[11px] text-slate-400">
+            <span>
+              {items.length} ligne(s) ·{' '}
+              {selectedRep ? `Représentant : ${selectedRep.name}` : 'Aucun commercial affecté'}
+            </span>
+            <span className="hidden lg:inline-flex items-center gap-1 text-slate-500 font-mono">
+              <Keyboard className="w-3.5 h-3.5 text-emerald-500/80" />
+              <span>F2 Produit · ↑↓ Choisir · Entrée Ajouter/Qté · Alt+N Libre · Ctrl+S Sauver</span>
+            </span>
           </div>
 
           <div className="flex items-center gap-2">

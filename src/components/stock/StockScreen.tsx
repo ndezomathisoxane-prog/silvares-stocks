@@ -31,6 +31,7 @@ const MOVEMENT_TYPE_LABELS: Record<StockMovementType, string> = {
   ENTREE_STOCK: 'Entrée manuelle',
   RECEPTION_FOURNISSEUR: 'Réception fournisseur',
   RETOUR_CLIENT: 'Retour client',
+  RETOUR_FOURNISSEUR: 'Retour fournisseur',
   TRANSFERT_ENTRANT: 'Transfert entrant',
   SORTIE_STOCK: 'Sortie manuelle',
   CASSE_PERTE: 'Casse / Perte',
@@ -781,6 +782,7 @@ export const StockScreen: React.FC = () => {
                   <option value="CASSE_PERTE">Casse / Perte</option>
                   <option value="VENTE">Vente caisse</option>
                   <option value="RETOUR_CLIENT">Retour client</option>
+                  <option value="RETOUR_FOURNISSEUR">Retour fournisseur</option>
                   <option value="TRANSFERT_ENTRANT">Transfert entrant</option>
                   <option value="TRANSFERT_SORTANT">Transfert sortant</option>
                   <option value="AJUSTEMENT_INVENTAIRE">Régularisation inventaire</option>

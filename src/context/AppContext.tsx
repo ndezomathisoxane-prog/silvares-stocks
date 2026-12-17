@@ -353,6 +353,11 @@ interface AppContextType {
     customerId?: string;
     customerCode?: string;
     customerName: string;
+    supplierId?: string;
+    supplierName?: string;
+    returnReason?: string;
+    restockOnValidation?: boolean;
+    sourceDocNumber?: string;
     representativeId?: string;
     representativeName?: string;
     boutiqueId: string;
@@ -4089,6 +4094,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     BON_LIVRAISON: 'BL',
     FACTURE: 'FA',
     AVOIR: 'AV',
+    RETOUR_CLIENT: 'RC',
+    RETOUR_FOURNISSEUR: 'RF',
   };
 
   const computeCommercialTotals = (
@@ -4175,20 +4182,24 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       parentDoc?.docType === 'BON_LIVRAISON' &&
       (parentDoc.status === 'VALIDEE' || parentDoc.status === 'COMPTABILISEE');
 
+    const isCustomerReturn = doc.docType === 'AVOIR' || doc.docType === 'RETOUR_CLIENT';
+    const isSupplierReturn = doc.docType === 'RETOUR_FOURNISSEUR';
+    const isReturnDoc = isCustomerReturn || isSupplierReturn;
+
     const shouldTouchStock =
       (doc.docType === 'BON_LIVRAISON' ||
         (doc.docType === 'FACTURE' && !stockAlreadyHandledByBL) ||
-        doc.docType === 'AVOIR') &&
+        (isReturnDoc && doc.restockOnValidation !== false)) &&
       !doc.validatedAt;
 
     if (shouldTouchStock && doc.items.length > 0) {
-      const isCreditNote = doc.docType === 'AVOIR';
       const stockMovs: StockMovement[] = [];
       const qtyDeltaByProduct = new Map<string, number>();
 
       doc.items.forEach((item, idx) => {
         if (!item.productId || item.quantity <= 0) return;
-        const delta = isCreditNote ? item.quantity : -item.quantity;
+        // Retour client / Avoir => +stock (entrée) ; Vente / BL / Retour fournisseur => -stock (sortie)
+        const delta = isCustomerReturn ? item.quantity : -item.quantity;
         qtyDeltaByProduct.set(
           item.productId,
           (qtyDeltaByProduct.get(item.productId) || 0) + delta
@@ -4197,6 +4208,23 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         const after = organization.allowNegativeStock
           ? before + delta
           : Math.max(0, before + delta);
+        const movType: StockMovementType = isCustomerReturn
+          ? 'RETOUR_CLIENT'
+          : isSupplierReturn
+            ? 'RETOUR_FOURNISSEUR'
+            : 'VENTE';
+        const movDirection: 'ENTREE' | 'SORTIE' = isCustomerReturn ? 'ENTREE' : 'SORTIE';
+        const reasonPrefix =
+          doc.docType === 'BON_LIVRAISON'
+            ? 'Livraison'
+            : doc.docType === 'RETOUR_CLIENT'
+              ? 'Retour client'
+              : doc.docType === 'RETOUR_FOURNISSEUR'
+                ? 'Retour fournisseur'
+                : doc.docType === 'AVOIR'
+                  ? 'Avoir commercial'
+                  : 'Facturation commerciale';
+
         stockMovs.push({
           id: `mov-com-${Date.now()}-${idx}`,
           productId: item.productId,
@@ -4205,15 +4233,17 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           sku: item.sku,
           boutiqueId: doc.boutiqueId,
           boutiqueName,
-          direction: isCreditNote ? 'ENTREE' : 'SORTIE',
-          type: isCreditNote ? 'RETOUR_CLIENT' : 'VENTE',
+          direction: movDirection,
+          type: movType,
           quantity: delta,
           previousStock: before,
           newStock: after,
           unitCost: item.purchasePrice || 0,
           date: nowIso,
           reference: doc.docNumber,
-          reason: `${doc.docType === 'BON_LIVRAISON' ? 'Livraison' : isCreditNote ? 'Avoir commercial' : 'Facturation commerciale'} ${doc.docNumber} (${doc.customerName})`,
+          reason: `${reasonPrefix} ${doc.docNumber} (${doc.supplierName || doc.customerName})${
+            doc.returnReason ? ` · Motif: ${doc.returnReason}` : ''
+          }`,
           userName: currentUser.name,
         });
       });
@@ -4253,8 +4283,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
 
     let linkedSaleId = doc.linkedSaleId;
-    if ((doc.docType === 'FACTURE' || doc.docType === 'AVOIR') && !linkedSaleId) {
-      const sign = doc.docType === 'AVOIR' ? -1 : 1;
+    if ((doc.docType === 'FACTURE' || isCustomerReturn) && !linkedSaleId) {
+      const sign = isCustomerReturn ? -1 : 1;
       const saleId = generateClientUuid();
       const paidPortion = Math.min(doc.totalTTC, Math.max(0, doc.amountPaid));
       const creditPortion = Math.max(0, doc.totalTTC - paidPortion);
@@ -4304,7 +4334,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         payments,
         amountPaid: sign * paidPortion,
         changeReturned: 0,
-        status: 'COMPLETED',
+        status: isCustomerReturn ? 'RETURNED' : 'COMPLETED',
+        returnReason: isCustomerReturn ? doc.returnReason : undefined,
+        returnedAt: isCustomerReturn ? nowIso : undefined,
       };
       setSales((prev) => [linkedSale, ...prev]);
       linkedSaleId = saleId;
@@ -4320,6 +4352,77 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       }
     }
 
+    // Imputation automatique d'un avoir sur les commandes fournisseur impayées lors d'un Retour Fournisseur validé
+    if (isSupplierReturn && doc.supplierId && !doc.validatedAt) {
+      const creditToOffset = Math.max(0, doc.totalTTC - Math.max(0, doc.amountPaid));
+      if (creditToOffset > 0) {
+        const unpaidOrders = purchaseOrders
+          .filter(
+            (po) =>
+              po.supplierId === doc.supplierId &&
+              po.status !== 'ANNULE' &&
+              po.totalTTC - po.amountPaid > 0
+          )
+          .sort((a, b) => new Date(a.date).getTime() - new Date(b.date).getTime());
+
+        let remainingCredit = creditToOffset;
+        const allocations = new Map<string, number>();
+        const allocatedRefs: string[] = [];
+
+        for (const po of unpaidOrders) {
+          if (remainingCredit <= 0) break;
+          const rem = Math.max(0, po.totalTTC - po.amountPaid);
+          const applied = Math.min(rem, remainingCredit);
+          if (applied > 0) {
+            allocations.set(po.id, applied);
+            allocatedRefs.push(po.orderNumber);
+            remainingCredit -= applied;
+          }
+        }
+
+        const totalApplied = creditToOffset - remainingCredit;
+        if (totalApplied > 0 && allocations.size > 0) {
+          const totalBefore = unpaidOrders.reduce(
+            (sum, po) => sum + Math.max(0, po.totalTTC - po.amountPaid),
+            0
+          );
+          setPurchaseOrders((prev) =>
+            prev.map((po) => {
+              const inc = allocations.get(po.id);
+              if (!inc) return po;
+              const nextPaid = Math.min(po.totalTTC, po.amountPaid + inc);
+              return {
+                ...po,
+                amountPaid: nextPaid,
+                paymentStatus: nextPaid >= po.totalTTC ? 'PAYE' : 'PARTIEL',
+              };
+            })
+          );
+
+          const settlement: Settlement = {
+            id: `reg-retf-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+            reference: doc.docNumber,
+            direction: 'FOURNISSEUR',
+            partyId: doc.supplierId,
+            partyName: doc.supplierName || doc.customerName,
+            boutiqueId: doc.boutiqueId,
+            date: nowIso,
+            amount: totalApplied,
+            method: 'ESPECES',
+            paymentReference: doc.docNumber,
+            targetReference: allocatedRefs.join(', '),
+            balanceBefore: totalBefore,
+            balanceAfter: Math.max(0, totalBefore - totalApplied),
+            notes: `Avoir / Retour fournisseur ${doc.docNumber}${
+              doc.returnReason ? ` (${doc.returnReason})` : ''
+            }`,
+            recordedBy: currentUser.name,
+          };
+          setSettlements((prev) => [settlement, ...prev]);
+        }
+      }
+    }
+
     return {
       ...doc,
       linkedSaleId,
@@ -4332,9 +4435,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     if (!subscription.consumeOperation('POS_SALE')) {
       return { ok: false, error: "Quota d'opérations atteint pour cette période." };
     }
-    const cleanCustomerName = data.customerName.trim();
+    const cleanCustomerName = (data.supplierName || data.customerName).trim();
     if (!cleanCustomerName) {
-      return { ok: false, error: 'Veuillez sélectionner un client ou un commercial à facturer.' };
+      return {
+        ok: false,
+        error:
+          data.billingMode === 'FOURNISSEUR'
+            ? 'Veuillez sélectionner un fournisseur.'
+            : 'Veuillez sélectionner un client ou un commercial à facturer.',
+      };
     }
     if (data.items.length === 0) {
       return { ok: false, error: 'Ajoutez au moins une ligne article à la pièce commerciale.' };
@@ -4364,6 +4473,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       customerId: data.customerId || undefined,
       customerCode: data.customerCode || undefined,
       customerName: cleanCustomerName,
+      supplierId: data.supplierId || undefined,
+      supplierName: data.supplierName?.trim() || undefined,
+      returnReason: data.returnReason?.trim() || undefined,
+      restockOnValidation: data.restockOnValidation ?? true,
+      sourceDocNumber: data.sourceDocNumber?.trim() || undefined,
       representativeId: data.representativeId || undefined,
       representativeName: data.representativeName || undefined,
       boutiqueId: data.boutiqueId,
@@ -4402,12 +4516,27 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     appendAuditLogs([
       {
         actionType: 'COMMERCIAL_DOCUMENT',
-        severity: 'INFO',
+        severity:
+          newDoc.docType === 'RETOUR_CLIENT' || newDoc.docType === 'RETOUR_FOURNISSEUR'
+            ? 'WARNING'
+            : 'INFO',
         targetLabel: `${newDoc.docNumber} · ${newDoc.customerName}`,
-        summary: `Création ${newDoc.docType.replace('_', ' ')} ${newDoc.docNumber} (${newDoc.billingMode === 'COMMERCIAL' ? 'Commercial' : 'Client'}${newDoc.representativeName ? ` · Rep: ${newDoc.representativeName}` : ''})`,
+        summary: `Création ${newDoc.docType.replace('_', ' ')} ${newDoc.docNumber} (${
+          newDoc.billingMode === 'COMMERCIAL'
+            ? 'Commercial'
+            : newDoc.billingMode === 'FOURNISSEUR'
+              ? 'Fournisseur'
+              : 'Client'
+        }${newDoc.representativeName ? ` · Rep: ${newDoc.representativeName}` : ''})`,
         boutiqueId: newDoc.boutiqueId,
         afterValue: `${formatMoney(newDoc.totalTTC)} (${newDoc.status})`,
-        financialImpact: newDoc.docType === 'FACTURE' ? newDoc.totalTTC : 0,
+        financialImpact:
+          newDoc.docType === 'FACTURE'
+            ? newDoc.totalTTC
+            : newDoc.docType === 'RETOUR_CLIENT' || newDoc.docType === 'AVOIR'
+              ? -newDoc.totalTTC
+              : 0,
+        reason: newDoc.returnReason,
       },
     ]);
 
@@ -4536,10 +4665,20 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       deliveryDate: source.deliveryDate,
       deliveryDateMode: source.deliveryDateMode,
       status: targetType === 'FACTURE' ? 'A_COMPTABILISER' : 'BROUILLON',
-      billingMode: source.billingMode,
+      billingMode:
+        targetType === 'RETOUR_FOURNISSEUR'
+          ? 'FOURNISSEUR'
+          : source.billingMode === 'FOURNISSEUR'
+            ? 'CLIENT'
+            : source.billingMode,
       customerId: source.customerId,
       customerCode: source.customerCode,
       customerName: source.customerName,
+      supplierId: source.supplierId,
+      supplierName: source.supplierName,
+      returnReason: source.returnReason,
+      restockOnValidation: source.restockOnValidation ?? true,
+      sourceDocNumber: source.docNumber,
       representativeId: source.representativeId,
       representativeName: source.representativeName,
       boutiqueId: source.boutiqueId,

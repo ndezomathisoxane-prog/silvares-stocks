@@ -28,8 +28,10 @@ import {
   FileText,
   Plus,
   Printer,
+  RotateCcw,
   Search,
   Trash2,
+  Truck,
   UserCheck,
   Users,
   X,
@@ -52,9 +54,12 @@ export const CommercialScreen: React.FC = () => {
     deleteCommercialDocument,
   } = useApp();
 
-  const [subTab, setSubTab] = useState<'documents' | 'commercials'>('documents');
+  const [subTab, setSubTab] = useState<'documents' | 'returns' | 'commercials'>('documents');
   const [searchQuery, setSearchQuery] = useState('');
   const [typeFilter, setTypeFilter] = useState<'all' | CommercialDocType>('all');
+  const [returnPartyFilter, setReturnPartyFilter] = useState<
+    'all' | 'CLIENT' | 'FOURNISSEUR'
+  >('all');
   const [statusFilter, setStatusFilter] = useState<'all' | CommercialDocStatus>('all');
   const [repFilter, setRepFilter] = useState<string>('all');
 
@@ -134,6 +139,42 @@ export const CommercialScreen: React.FC = () => {
     });
   }, [scopedDocs, searchQuery, typeFilter, statusFilter, repFilter]);
 
+  const returnDocs = useMemo(
+    () =>
+      scopedDocs.filter(
+        (d) =>
+          d.docType === 'RETOUR_CLIENT' ||
+          d.docType === 'RETOUR_FOURNISSEUR' ||
+          d.docType === 'AVOIR'
+      ),
+    [scopedDocs]
+  );
+
+  const filteredReturnDocs = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return returnDocs.filter((doc) => {
+      if (
+        returnPartyFilter === 'CLIENT' &&
+        doc.docType !== 'RETOUR_CLIENT' &&
+        doc.docType !== 'AVOIR'
+      ) {
+        return false;
+      }
+      if (returnPartyFilter === 'FOURNISSEUR' && doc.docType !== 'RETOUR_FOURNISSEUR') {
+        return false;
+      }
+      if (statusFilter !== 'all' && doc.status !== statusFilter) return false;
+      if (!q) return true;
+      return (
+        doc.docNumber.toLowerCase().includes(q) ||
+        doc.customerName.toLowerCase().includes(q) ||
+        (doc.supplierName || '').toLowerCase().includes(q) ||
+        (doc.returnReason || '').toLowerCase().includes(q) ||
+        (doc.sourceDocNumber || '').toLowerCase().includes(q)
+      );
+    });
+  }, [returnDocs, searchQuery, returnPartyFilter, statusFilter]);
+
   const kpis = useMemo(() => {
     const activeInvoices = scopedDocs.filter(
       (d) => d.docType === 'FACTURE' && d.status !== 'ANNULEE'
@@ -148,6 +189,13 @@ export const CommercialScreen: React.FC = () => {
       .filter((d) => d.billingMode === 'COMMERCIAL')
       .reduce((sum, d) => sum + d.totalTTC, 0);
 
+    const activeClientReturns = returnDocs.filter(
+      (d) => (d.docType === 'RETOUR_CLIENT' || d.docType === 'AVOIR') && d.status !== 'ANNULEE'
+    );
+    const activeSupplierReturns = returnDocs.filter(
+      (d) => d.docType === 'RETOUR_FOURNISSEUR' && d.status !== 'ANNULEE'
+    );
+
     return {
       totalDocs: scopedDocs.length,
       totalBilled,
@@ -155,8 +203,15 @@ export const CommercialScreen: React.FC = () => {
       remainingDue,
       pendingPostCount,
       commercialDirectBilled,
+      clientReturnsCount: activeClientReturns.length,
+      clientReturnsAmount: activeClientReturns.reduce((sum, d) => sum + d.totalTTC, 0),
+      supplierReturnsCount: activeSupplierReturns.length,
+      supplierReturnsAmount: activeSupplierReturns.reduce((sum, d) => sum + d.totalTTC, 0),
+      pendingReturnsCount: returnDocs.filter(
+        (d) => d.status === 'BROUILLON' || d.status === 'A_COMPTABILISER'
+      ).length,
     };
-  }, [scopedDocs]);
+  }, [scopedDocs, returnDocs]);
 
   const commercialSummaryByRep = useMemo(() => {
     return activeReps.map((rep) => {
@@ -240,6 +295,17 @@ export const CommercialScreen: React.FC = () => {
     }
   };
 
+  const handleQuickCreateReturnFromDoc = (doc: CommercialDocument) => {
+    const res = transformCommercialDocument(doc.id, 'RETOUR_CLIENT');
+    if (res.ok && res.document) {
+      showNotice('ok', `Bon de retour ${res.document.docNumber} préparé depuis ${doc.docNumber}.`);
+      setEditingDoc(res.document);
+      setShowDocModal(true);
+    } else {
+      showNotice('err', res.error || 'Création du retour impossible.');
+    }
+  };
+
   const handleOpenPayment = (doc: CommercialDocument) => {
     const rem = Math.max(0, doc.totalTTC - doc.amountPaid);
     setPayingDoc(doc);
@@ -306,6 +372,28 @@ export const CommercialScreen: React.FC = () => {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() =>
+              handleOpenNewDoc({ docType: 'RETOUR_CLIENT', billingMode: 'CLIENT' })
+            }
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 border border-amber-500/40 text-xs font-semibold text-amber-300 transition-colors whitespace-nowrap"
+          >
+            <RotateCcw className="w-3.5 h-3.5" />
+            <span>Retour Client</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() =>
+              handleOpenNewDoc({ docType: 'RETOUR_FOURNISSEUR', billingMode: 'FOURNISSEUR' })
+            }
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 border border-amber-500/40 text-xs font-semibold text-amber-300 transition-colors whitespace-nowrap"
+          >
+            <Truck className="w-3.5 h-3.5" />
+            <span>Retour Fournisseur</span>
+          </button>
+
           <button
             type="button"
             onClick={() =>
@@ -388,11 +476,11 @@ export const CommercialScreen: React.FC = () => {
 
       {/* Sub-tabs Switcher */}
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="inline-flex bg-slate-900 border border-slate-800 p-1 rounded-xl text-xs">
+        <div className="inline-flex flex-wrap bg-slate-900 border border-slate-800 p-1 rounded-xl text-xs gap-1">
           <button
             type="button"
             onClick={() => setSubTab('documents')}
-            className={`inline-flex items-center gap-1.5 px-4 py-1.5 rounded-lg font-semibold transition-colors ${
+            className={`inline-flex items-center gap-1.5 px-4 py-1.5 rounded-lg font-semibold transition-colors whitespace-nowrap ${
               subTab === 'documents'
                 ? 'bg-emerald-500 text-slate-950 font-bold'
                 : 'text-slate-400 hover:text-white'
@@ -403,8 +491,20 @@ export const CommercialScreen: React.FC = () => {
           </button>
           <button
             type="button"
+            onClick={() => setSubTab('returns')}
+            className={`inline-flex items-center gap-1.5 px-4 py-1.5 rounded-lg font-semibold transition-colors whitespace-nowrap ${
+              subTab === 'returns'
+                ? 'bg-amber-400 text-slate-950 font-bold'
+                : 'text-slate-400 hover:text-white'
+            }`}
+          >
+            <RotateCcw className="w-3.5 h-3.5" />
+            <span>Retours Clients &amp; Fournisseurs ({returnDocs.length})</span>
+          </button>
+          <button
+            type="button"
             onClick={() => setSubTab('commercials')}
-            className={`inline-flex items-center gap-1.5 px-4 py-1.5 rounded-lg font-semibold transition-colors ${
+            className={`inline-flex items-center gap-1.5 px-4 py-1.5 rounded-lg font-semibold transition-colors whitespace-nowrap ${
               subTab === 'commercials'
                 ? 'bg-emerald-500 text-slate-950 font-bold'
                 : 'text-slate-400 hover:text-white'
@@ -515,9 +615,15 @@ export const CommercialScreen: React.FC = () => {
                       </td>
 
                       <td className="py-3 px-4">
-                        <div className="font-semibold text-white">{doc.customerName}</div>
+                        <div className="font-semibold text-white">
+                          {doc.supplierName || doc.customerName}
+                        </div>
                         <div className="text-[10px] text-slate-400">
-                          {doc.billingMode === 'COMMERCIAL' ? 'Facturation Commercial' : 'Client'}
+                          {doc.billingMode === 'COMMERCIAL'
+                            ? 'Facturation Commercial'
+                            : doc.billingMode === 'FOURNISSEUR'
+                              ? 'Fournisseur'
+                              : 'Client'}
                           {doc.destination ? ` · ${doc.destination}` : ''}
                         </div>
                       </td>
@@ -591,16 +697,30 @@ export const CommercialScreen: React.FC = () => {
                               <FileCheck2 className="w-3.5 h-3.5" />
                             </button>
                           )}
-                          {doc.docType !== 'FACTURE' && doc.docType !== 'AVOIR' && (
-                            <button
-                              type="button"
-                              onClick={() => handleQuickTransformToInvoice(doc)}
-                              title="Transformer en Facture"
-                              className="p-1.5 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 text-amber-300"
-                            >
-                              <ArrowRightLeft className="w-3.5 h-3.5" />
-                            </button>
-                          )}
+                          {doc.docType !== 'FACTURE' &&
+                            doc.docType !== 'AVOIR' &&
+                            doc.docType !== 'RETOUR_CLIENT' &&
+                            doc.docType !== 'RETOUR_FOURNISSEUR' && (
+                              <button
+                                type="button"
+                                onClick={() => handleQuickTransformToInvoice(doc)}
+                                title="Transformer en Facture"
+                                className="p-1.5 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 text-amber-300"
+                              >
+                                <ArrowRightLeft className="w-3.5 h-3.5" />
+                              </button>
+                            )}
+                          {(doc.docType === 'FACTURE' || doc.docType === 'BON_LIVRAISON') &&
+                            doc.status !== 'ANNULEE' && (
+                              <button
+                                type="button"
+                                onClick={() => handleQuickCreateReturnFromDoc(doc)}
+                                title="Créer un Retour Client depuis cette pièce"
+                                className="p-1.5 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 text-amber-300"
+                              >
+                                <RotateCcw className="w-3.5 h-3.5" />
+                              </button>
+                            )}
                           {doc.docType === 'FACTURE' && remaining > 0 && doc.status !== 'ANNULEE' && (
                             <button
                               type="button"
@@ -655,6 +775,263 @@ export const CommercialScreen: React.FC = () => {
                 </div>
               </div>
             )}
+          </div>
+        </div>
+      ) : subTab === 'returns' ? (
+        /* Retours Clients & Fournisseurs View */
+        <div className="space-y-4">
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+            <div className="p-4 bg-slate-900 border border-slate-800 rounded-xl">
+              <div className="text-xs text-slate-400">Retours Clients &amp; Avoirs</div>
+              <div className="text-lg font-extrabold font-mono text-emerald-400 tabular-nums mt-1">
+                {formatMoney(kpis.clientReturnsAmount)}
+              </div>
+              <div className="text-[11px] text-slate-500 mt-1">
+                {kpis.clientReturnsCount} dossier(s) · Réintégration stock (+)
+              </div>
+            </div>
+
+            <div className="p-4 bg-slate-900 border border-slate-800 rounded-xl">
+              <div className="text-xs text-slate-400">Retours Fournisseurs</div>
+              <div className="text-lg font-extrabold font-mono text-amber-400 tabular-nums mt-1">
+                {formatMoney(kpis.supplierReturnsAmount)}
+              </div>
+              <div className="text-[11px] text-slate-500 mt-1">
+                {kpis.supplierReturnsCount} dossier(s) · Sortie stock (-) &amp; Avoir
+              </div>
+            </div>
+
+            <div className="p-4 bg-slate-900 border border-slate-800 rounded-xl">
+              <div className="text-xs text-slate-400">Retours à valider</div>
+              <div className="text-lg font-extrabold font-mono text-white tabular-nums mt-1">
+                {kpis.pendingReturnsCount}
+              </div>
+              <div className="text-[11px] text-slate-500 mt-1">
+                Validez pour impacter stock et comptes tiers
+              </div>
+            </div>
+          </div>
+
+          <div className="bg-slate-900 border border-slate-800 rounded-xl overflow-hidden">
+            <div className="p-4 border-b border-slate-800 flex flex-wrap items-center justify-between gap-2.5 bg-slate-950/30">
+              <div className="flex flex-wrap items-center gap-2 flex-1">
+                <div className="relative flex-1 min-w-[220px]">
+                  <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="text"
+                    value={searchQuery}
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                    placeholder="Rechercher retour par N°, client, fournisseur, motif, pièce d'origine..."
+                    className="w-full pl-8 pr-3 py-1.5 bg-slate-950 border border-slate-700 rounded-lg text-xs text-white placeholder-slate-500 focus:outline-none focus:border-emerald-500"
+                  />
+                </div>
+
+                <div className="inline-flex bg-slate-950 border border-slate-700 rounded-lg p-0.5 text-xs">
+                  <button
+                    type="button"
+                    onClick={() => setReturnPartyFilter('all')}
+                    className={`px-3 py-1 rounded-md font-semibold transition-colors ${
+                      returnPartyFilter === 'all'
+                        ? 'bg-emerald-500 text-slate-950'
+                        : 'text-slate-400 hover:text-white'
+                    }`}
+                  >
+                    Tous
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setReturnPartyFilter('CLIENT')}
+                    className={`px-3 py-1 rounded-md font-semibold transition-colors ${
+                      returnPartyFilter === 'CLIENT'
+                        ? 'bg-emerald-500 text-slate-950'
+                        : 'text-slate-400 hover:text-white'
+                    }`}
+                  >
+                    Clients
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setReturnPartyFilter('FOURNISSEUR')}
+                    className={`px-3 py-1 rounded-md font-semibold transition-colors ${
+                      returnPartyFilter === 'FOURNISSEUR'
+                        ? 'bg-amber-400 text-slate-950'
+                        : 'text-slate-400 hover:text-white'
+                    }`}
+                  >
+                    Fournisseurs
+                  </button>
+                </div>
+              </div>
+
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() =>
+                    handleOpenNewDoc({ docType: 'RETOUR_CLIENT', billingMode: 'CLIENT' })
+                  }
+                  className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-emerald-500/40 text-xs font-semibold text-emerald-300 whitespace-nowrap"
+                >
+                  + Retour Client
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    handleOpenNewDoc({
+                      docType: 'RETOUR_FOURNISSEUR',
+                      billingMode: 'FOURNISSEUR',
+                    })
+                  }
+                  className="px-3 py-1.5 rounded-lg bg-amber-400 hover:bg-amber-300 text-xs font-bold text-slate-950 whitespace-nowrap"
+                >
+                  + Retour Fournisseur
+                </button>
+              </div>
+            </div>
+
+            <div className="overflow-x-auto">
+              <table className="w-full text-left border-collapse text-xs">
+                <thead>
+                  <tr className="border-b border-slate-800 bg-slate-950/60 text-[11px] text-slate-400 uppercase font-semibold">
+                    <th className="py-3 px-4">N° Retour &amp; Type</th>
+                    <th className="py-3 px-4">Date</th>
+                    <th className="py-3 px-4">Client / Fournisseur</th>
+                    <th className="py-3 px-4">Motif &amp; Origine</th>
+                    <th className="py-3 px-4">Impact Stock</th>
+                    <th className="py-3 px-4">Statut</th>
+                    <th className="py-3 px-4 text-right">Montant TTC</th>
+                    <th className="py-3 px-4 text-right">Actions</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-800/60">
+                  {filteredReturnDocs.map((doc) => {
+                    const isSup = doc.docType === 'RETOUR_FOURNISSEUR';
+                    const totalQty = doc.items.reduce((s, i) => s + i.quantity, 0);
+                    return (
+                      <tr key={doc.id} className="hover:bg-slate-800/30 transition-colors">
+                        <td className="py-3 px-4 whitespace-nowrap">
+                          <button
+                            type="button"
+                            onClick={() => handleOpenEditDoc(doc)}
+                            className="font-mono font-bold text-white hover:text-amber-300"
+                          >
+                            {doc.docNumber}
+                          </button>
+                          <div
+                            className={`text-[10px] font-semibold ${
+                              isSup ? 'text-amber-400' : 'text-emerald-400'
+                            }`}
+                          >
+                            {COMMERCIAL_DOC_TYPE_TITLES[doc.docType]}
+                          </div>
+                        </td>
+                        <td className="py-3 px-4 font-mono tabular-nums text-slate-300 whitespace-nowrap">
+                          {new Date(doc.date).toLocaleDateString('fr-FR')}
+                        </td>
+                        <td className="py-3 px-4">
+                          <div className="font-semibold text-white">
+                            {doc.supplierName || doc.customerName}
+                          </div>
+                          <div className="text-[10px] text-slate-400">
+                            {isSup ? 'Fournisseur' : 'Client'}
+                            {doc.destination ? ` · ${doc.destination}` : ''}
+                          </div>
+                        </td>
+                        <td className="py-3 px-4">
+                          <div className="text-slate-200">
+                            {doc.returnReason || 'Non précisé'}
+                          </div>
+                          {doc.sourceDocNumber && (
+                            <div className="text-[10px] font-mono text-slate-400">
+                              Origine : {doc.sourceDocNumber}
+                            </div>
+                          )}
+                        </td>
+                        <td className="py-3 px-4 whitespace-nowrap font-mono tabular-nums">
+                          {doc.restockOnValidation === false ? (
+                            <span className="text-slate-500">Sans mouvement</span>
+                          ) : isSup ? (
+                            <span className="text-rose-400 font-semibold">
+                              -{totalQty} u. (Sortie)
+                            </span>
+                          ) : (
+                            <span className="text-emerald-400 font-semibold">
+                              +{totalQty} u. (Entrée)
+                            </span>
+                          )}
+                        </td>
+                        <td className="py-3 px-4 whitespace-nowrap">
+                          <span className={`font-semibold ${statusToneClass(doc.status)}`}>
+                            {COMMERCIAL_STATUS_LABELS[doc.status]}
+                          </span>
+                        </td>
+                        <td className="py-3 px-4 text-right font-mono font-bold tabular-nums text-white whitespace-nowrap">
+                          {formatMoney(doc.totalTTC)}
+                        </td>
+                        <td className="py-3 px-4 text-right whitespace-nowrap">
+                          <div className="inline-flex items-center gap-1">
+                            <button
+                              type="button"
+                              onClick={() => handleOpenEditDoc(doc)}
+                              title="Ouvrir / Modifier"
+                              className="p-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200"
+                            >
+                              <Edit3 className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setPrintingDoc(doc)}
+                              title="Imprimer / PDF"
+                              className="p-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-emerald-400"
+                            >
+                              <Printer className="w-3.5 h-3.5" />
+                            </button>
+                            {(doc.status === 'BROUILLON' || doc.status === 'A_COMPTABILISER') && (
+                              <button
+                                type="button"
+                                onClick={() => handleQuickValidate(doc)}
+                                title="Valider et appliquer l'impact stock/avoir"
+                                className="p-1.5 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-400"
+                              >
+                                <CheckCircle2 className="w-3.5 h-3.5" />
+                              </button>
+                            )}
+                            {doc.status === 'VALIDEE' && (
+                              <button
+                                type="button"
+                                onClick={() => handleQuickPost(doc)}
+                                title="Comptabiliser"
+                                className="p-1.5 rounded-lg bg-cyan-500/15 hover:bg-cyan-500/25 text-cyan-300"
+                              >
+                                <FileCheck2 className="w-3.5 h-3.5" />
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteDoc(doc)}
+                              title="Supprimer"
+                              className="p-1.5 rounded-lg bg-slate-800 hover:bg-rose-950/60 text-slate-400 hover:text-rose-400"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+
+              {filteredReturnDocs.length === 0 && (
+                <div className="py-12 px-4 text-center space-y-3">
+                  <div className="text-sm font-semibold text-slate-300">
+                    Aucun retour client ou fournisseur enregistré.
+                  </div>
+                  <p className="text-xs text-slate-500 max-w-md mx-auto">
+                    Enregistrez les retours clients (réintégration stock &amp; avoir client) et les retours fournisseurs (sortie stock &amp; imputation avoir sur commandes).
+                  </p>
+                </div>
+              )}
+            </div>
           </div>
         </div>
       ) : (

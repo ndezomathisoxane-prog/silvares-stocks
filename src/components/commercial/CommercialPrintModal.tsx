@@ -14,6 +14,8 @@ export const COMMERCIAL_DOC_TYPE_TITLES: Record<CommercialDocType, string> = {
   BON_LIVRAISON: 'BON DE LIVRAISON',
   FACTURE: 'FACTURE COMMERCIALE',
   AVOIR: 'FACTURE D’AVOIR',
+  RETOUR_CLIENT: 'BON DE RETOUR CLIENT',
+  RETOUR_FOURNISSEUR: 'BON DE RETOUR FOURNISSEUR',
 };
 
 export const COMMERCIAL_STATUS_LABELS: Record<CommercialDocStatus, string> = {
@@ -33,15 +35,24 @@ export const CommercialPrintModal: React.FC<CommercialPrintModalProps> = ({
   document: commercialDoc,
   onClose,
 }) => {
-  const { organization, boutiques, customers, formatMoney } = useApp();
+  const { organization, boutiques, customers, suppliers, formatMoney } = useApp();
 
   const boutique = boutiques.find((b) => b.id === commercialDoc.boutiqueId);
   const customer = commercialDoc.customerId
     ? customers.find((c) => c.id === commercialDoc.customerId)
     : undefined;
+  const supplier = commercialDoc.supplierId
+    ? suppliers.find((s) => s.id === commercialDoc.supplierId)
+    : undefined;
 
   const docTitle = COMMERCIAL_DOC_TYPE_TITLES[commercialDoc.docType];
   const remainingDue = Math.max(0, commercialDoc.totalTTC - commercialDoc.amountPaid);
+  const isSupplierReturn =
+    commercialDoc.docType === 'RETOUR_FOURNISSEUR' || commercialDoc.billingMode === 'FOURNISSEUR';
+  const isReturnDoc =
+    commercialDoc.docType === 'RETOUR_CLIENT' ||
+    commercialDoc.docType === 'RETOUR_FOURNISSEUR' ||
+    commercialDoc.docType === 'AVOIR';
 
   const handlePrint = () => {
     window.print();
@@ -117,11 +128,13 @@ export const CommercialPrintModal: React.FC<CommercialPrintModalProps> = ({
     }
 
     const partyLines = [
-      commercialDoc.billingMode === 'COMMERCIAL'
-        ? `Commercial facturé : ${commercialDoc.customerName}`
-        : `Client : ${commercialDoc.customerName}`,
+      isSupplierReturn
+        ? `Fournisseur : ${commercialDoc.supplierName || commercialDoc.customerName}`
+        : commercialDoc.billingMode === 'COMMERCIAL'
+          ? `Commercial facturé : ${commercialDoc.customerName}`
+          : `Client : ${commercialDoc.customerName}`,
       commercialDoc.customerCode ? `Code : ${commercialDoc.customerCode}` : '',
-      customer?.phone ? `Tél : ${customer.phone}` : '',
+      supplier?.phone ? `Tél : ${supplier.phone}` : customer?.phone ? `Tél : ${customer.phone}` : '',
       commercialDoc.destination ? `Destination : ${commercialDoc.destination}` : '',
     ]
       .filter(Boolean)
@@ -131,6 +144,8 @@ export const CommercialPrintModal: React.FC<CommercialPrintModalProps> = ({
       commercialDoc.representativeName
         ? `Représentant : ${commercialDoc.representativeName}`
         : '',
+      commercialDoc.returnReason ? `Motif retour : ${commercialDoc.returnReason}` : '',
+      commercialDoc.sourceDocNumber ? `Pièce d'origine : ${commercialDoc.sourceDocNumber}` : '',
       commercialDoc.affaire ? `Affaire : ${commercialDoc.affaire}` : '',
       commercialDoc.reference ? `Référence : ${commercialDoc.reference}` : '',
       commercialDoc.shippingMethod ? `Expédition : ${commercialDoc.shippingMethod}` : '',
@@ -340,18 +355,24 @@ export const CommercialPrintModal: React.FC<CommercialPrintModalProps> = ({
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div className="p-3.5 rounded-lg bg-slate-50 border border-slate-200 space-y-1">
                 <div className="text-[10px] font-bold uppercase text-slate-500">
-                  {commercialDoc.billingMode === 'COMMERCIAL'
-                    ? 'Commercial Facturé'
-                    : 'Client Destinataire'}
+                  {isSupplierReturn
+                    ? 'Fournisseur Destinataire'
+                    : commercialDoc.billingMode === 'COMMERCIAL'
+                      ? 'Commercial Facturé'
+                      : 'Client Destinataire'}
                 </div>
-                <div className="text-sm font-bold text-slate-900">{commercialDoc.customerName}</div>
+                <div className="text-sm font-bold text-slate-900">
+                  {commercialDoc.supplierName || commercialDoc.customerName}
+                </div>
                 {commercialDoc.customerCode && (
                   <div className="text-[11px] font-mono text-slate-600">
                     Code : {commercialDoc.customerCode}
                   </div>
                 )}
-                {customer?.phone && (
-                  <div className="text-[11px] font-mono text-slate-600">Tél : {customer.phone}</div>
+                {(supplier?.phone || customer?.phone) && (
+                  <div className="text-[11px] font-mono text-slate-600">
+                    Tél : {supplier?.phone || customer?.phone}
+                  </div>
                 )}
                 {commercialDoc.destination && (
                   <div className="text-[11px] text-slate-600">
@@ -362,7 +383,9 @@ export const CommercialPrintModal: React.FC<CommercialPrintModalProps> = ({
 
               <div className="p-3.5 rounded-lg bg-slate-50 border border-slate-200 space-y-1">
                 <div className="text-[10px] font-bold uppercase text-slate-500">
-                  Suivi Commercial &amp; Expédition
+                  {isReturnDoc
+                    ? 'Suivi du Retour & Expédition'
+                    : 'Suivi Commercial & Expédition'}
                 </div>
                 <div className="text-[11px] text-slate-700">
                   Représentant :{' '}
@@ -370,6 +393,16 @@ export const CommercialPrintModal: React.FC<CommercialPrintModalProps> = ({
                     {commercialDoc.representativeName || 'Non affecté'}
                   </span>
                 </div>
+                {commercialDoc.returnReason && (
+                  <div className="text-[11px] text-amber-700 font-semibold">
+                    Motif : {commercialDoc.returnReason}
+                  </div>
+                )}
+                {commercialDoc.sourceDocNumber && (
+                  <div className="text-[11px] font-mono text-slate-700">
+                    Pièce d&apos;origine : {commercialDoc.sourceDocNumber}
+                  </div>
+                )}
                 {commercialDoc.affaire && (
                   <div className="text-[11px] text-slate-700">
                     Affaire : <span className="font-semibold">{commercialDoc.affaire}</span>

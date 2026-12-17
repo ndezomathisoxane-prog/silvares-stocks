@@ -284,6 +284,7 @@ export type StockMovementType =
   | 'VENTE'
   | 'RECEPTION_FOURNISSEUR'
   | 'RETOUR_CLIENT'
+  | 'RETOUR_FOURNISSEUR'
   | 'CASSE_PERTE'
   | 'TRANSFERT_SORTANT'
   | 'TRANSFERT_ENTRANT'
@@ -450,7 +451,9 @@ export type CommercialDocType =
   | 'COMMANDE'
   | 'BON_LIVRAISON'
   | 'FACTURE'
-  | 'AVOIR';
+  | 'AVOIR'
+  | 'RETOUR_CLIENT'
+  | 'RETOUR_FOURNISSEUR';
 
 export type CommercialDocStatus =
   | 'BROUILLON'
@@ -459,7 +462,7 @@ export type CommercialDocStatus =
   | 'COMPTABILISEE'
   | 'ANNULEE';
 
-export type CommercialBillingMode = 'CLIENT' | 'COMMERCIAL';
+export type CommercialBillingMode = 'CLIENT' | 'COMMERCIAL' | 'FOURNISSEUR';
 
 export interface CommercialDocItem {
   id: string;
@@ -487,10 +490,15 @@ export interface CommercialDocument {
   deliveryDate?: string; // YYYY-MM-DD
   deliveryDateMode?: 'Prévues' | 'Confirmée';
   status: CommercialDocStatus;
-  billingMode: CommercialBillingMode; // CLIENT (client + commercial) ou COMMERCIAL (facturation directe au commercial)
+  billingMode: CommercialBillingMode; // CLIENT, COMMERCIAL ou FOURNISSEUR
   customerId?: string;
   customerCode?: string;
   customerName: string;
+  supplierId?: string;
+  supplierName?: string;
+  returnReason?: string;
+  restockOnValidation?: boolean;
+  sourceDocNumber?: string;
   representativeId?: string;
   representativeName?: string;
   boutiqueId: string;
