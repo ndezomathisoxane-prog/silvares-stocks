@@ -66,6 +66,8 @@ export const Header: React.FC = () => {
     pos: 'Comptoir POS',
     stock: 'Stocks & Inventaire',
     purchases: 'Achats & Fournisseurs',
+    clients: 'Clients & Crédit',
+    settlements: 'Règlements & Trésorerie',
     analytics: 'Analytics BI',
     sales_reps: 'Vendeurs & Objectifs',
     expenses: isSeller ? 'Saisie des Dépenses' : 'Dépenses & P&L',

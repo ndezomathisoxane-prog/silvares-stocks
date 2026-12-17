@@ -149,11 +149,47 @@ export interface PaymentDetail {
 
 export interface Customer {
   id: string;
+  code?: string;
   name: string;
   phone: string;
   email?: string;
+  city?: string;
+  address?: string;
+  taxId?: string;
+  notes?: string;
   currentDebt: number; // Encours client (crédit)
   maxCredit: number; // Plafond autorisé
+  createdAt?: string;
+}
+
+export type SettlementDirection = 'CLIENT' | 'FOURNISSEUR';
+
+export type SettlementMethod =
+  | 'ESPECES'
+  | 'VIREMENT'
+  | 'CHEQUE'
+  | 'WAVE'
+  | 'ORANGE_MONEY'
+  | 'MTN_MOMO'
+  | 'SASPAY_MOMO';
+
+export interface Settlement {
+  id: string;
+  reference: string;
+  direction: SettlementDirection;
+  partyId: string;
+  partyName: string;
+  boutiqueId: string;
+  date: string;
+  amount: number;
+  method: SettlementMethod;
+  paymentReference?: string;
+  targetId?: string;
+  targetReference?: string;
+  balanceBefore?: number;
+  balanceAfter?: number;
+  notes?: string;
+  recordedBy: string;
 }
 
 export interface SaleItem {
@@ -415,7 +451,8 @@ export type AuditActionType =
   | 'SHIFT_CLOSURE_DISCREPANCY'
   | 'EXPENSE_MODERATION'
   | 'USER_ROLE_ACCESS'
-  | 'PRODUCT_DELETE';
+  | 'PRODUCT_DELETE'
+  | 'SETTLEMENT_RECORDED';
 
 export type AuditSeverity = 'INFO' | 'WARNING' | 'CRITICAL';
 

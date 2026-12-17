@@ -15,6 +15,8 @@ import {
   ChevronRight,
   X,
   AlertTriangle,
+  Contact,
+  Wallet,
 } from 'lucide-react';
 import { useDexieSyncState } from '../hooks/useDexieSyncState';
 
@@ -53,6 +55,12 @@ export const Sidebar: React.FC = () => {
       icon: ShoppingCart,
     },
     {
+      id: 'clients',
+      label: 'Clients & Crédit',
+      group: 'operations',
+      icon: Contact,
+    },
+    {
       id: 'expenses',
       label: isSeller ? 'Saisie Dépenses' : 'Dépenses & P&L',
       group: 'operations',
@@ -69,6 +77,12 @@ export const Sidebar: React.FC = () => {
       label: 'Achats & Fournisseurs',
       group: 'operations',
       icon: Truck,
+    },
+    {
+      id: 'settlements',
+      label: 'Règlements',
+      group: 'operations',
+      icon: Wallet,
     },
     {
       id: 'analytics',

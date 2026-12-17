@@ -24,6 +24,8 @@ import {
   PurchaseOrderStatus,
   Sale,
   SalesRepGoal,
+  Settlement,
+  SettlementMethod,
   ShiftClosure,
   StockMovement,
   StockMovementType,
@@ -85,8 +87,10 @@ import { setServerReachableState } from '../services/offlineSyncService';
 
 export type MainTab =
   | 'pos'
+  | 'clients'
   | 'stock'
   | 'purchases'
+  | 'settlements'
   | 'analytics'
   | 'sales_reps'
   | 'expenses'
@@ -104,7 +108,7 @@ export type AdminSubTab =
 
 export const isTabAllowedForRole = (tab: MainTab, role: UserRole): boolean => {
   if (role === 'VENDEUR') {
-    return tab === 'pos' || tab === 'expenses';
+    return tab === 'pos' || tab === 'expenses' || tab === 'clients';
   }
   return true;
 };
@@ -224,6 +228,8 @@ interface AppContextType {
   processReturn: (saleId: string, reason: string, returnedQuantities?: Record<string, number>) => boolean;
   customers: Customer[];
   addCustomer: (customer: Omit<Customer, 'id' | 'currentDebt'>) => Customer;
+  updateCustomer: (customer: Customer) => void;
+  deleteCustomer: (id: string) => { ok: boolean; error?: string };
 
   // Held Invoices (Mise en attente des factures)
   holdInvoiceSettings: HoldInvoiceSettings;
@@ -259,7 +265,7 @@ interface AppContextType {
   suppliers: Supplier[];
   addSupplier: (supplier: Omit<Supplier, 'id'>) => Supplier;
   updateSupplier: (supplier: Supplier) => void;
-  deleteSupplier: (id: string) => void;
+  deleteSupplier: (id: string) => { ok: boolean; error?: string };
   purchaseOrders: PurchaseOrder[];
   createPurchaseOrder: (data: {
     supplierId: string;
@@ -283,8 +289,38 @@ interface AppContextType {
   removePurchaseOrderItem: (orderId: string, itemIndex: number) => void;
   receivePurchaseOrder: (orderId: string, receivedItems?: PurchaseItem[]) => boolean;
   updatePurchaseOrderStatus: (orderId: string, status: PurchaseOrderStatus) => void;
-  recordPurchasePayment: (orderId: string, amount: number) => void;
+  recordPurchasePayment: (
+    orderId: string,
+    amount: number,
+    method?: SettlementMethod,
+    paymentReference?: string,
+    notes?: string
+  ) => Settlement | null;
   deletePurchaseOrder: (orderId: string, revertStock?: boolean) => void;
+
+  // Settlements (Règlements Clients & Fournisseurs)
+  settlements: Settlement[];
+  recordCustomerSettlement: (data: {
+    customerId: string;
+    boutiqueId: string;
+    amount: number;
+    method: SettlementMethod;
+    paymentReference?: string;
+    saleId?: string;
+    notes?: string;
+    date?: string;
+  }) => { ok: boolean; settlement?: Settlement; error?: string };
+  recordSupplierSettlement: (data: {
+    supplierId: string;
+    orderId?: string;
+    boutiqueId: string;
+    amount: number;
+    method: SettlementMethod;
+    paymentReference?: string;
+    notes?: string;
+    date?: string;
+  }) => { ok: boolean; settlement?: Settlement; error?: string };
+  deleteSettlement: (id: string) => { ok: boolean; error?: string };
 
   // Goals
   salesRepGoals: SalesRepGoal[];
@@ -467,6 +503,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return saved ? JSON.parse(saved) : [];
   });
 
+  const [settlements, setSettlements] = useState<Settlement[]>(() => {
+    const saved = localStorage.getItem(`${STORAGE_KEY_PREFIX}settlements`);
+    return saved ? JSON.parse(saved) : [];
+  });
+
   const [heldInvoices, setHeldInvoices] = useState<HeldInvoice[]>(() => {
     const saved = localStorage.getItem(`${STORAGE_KEY_PREFIX}held_invoices`);
     if (!saved) return [];
@@ -544,6 +585,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   useEffect(() => {
     localStorage.setItem(`${STORAGE_KEY_PREFIX}purchase_orders`, JSON.stringify(purchaseOrders));
   }, [purchaseOrders]);
+
+  useEffect(() => {
+    localStorage.setItem(`${STORAGE_KEY_PREFIX}settlements`, JSON.stringify(settlements));
+  }, [settlements]);
 
   useEffect(() => {
     localStorage.setItem(`${STORAGE_KEY_PREFIX}held_invoices`, JSON.stringify(heldInvoices));
@@ -881,6 +926,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       'inventory_history',
       'suppliers',
       'purchase_orders',
+      'settlements',
       'held_invoices',
       'audit_logs',
     ];
@@ -902,6 +948,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setInventoryHistory([]);
     setSuppliers([]);
     setPurchaseOrders([]);
+    setSettlements([]);
     setHeldInvoices([]);
     setAuditLogs([]);
     void clearOperationalDataInDexie(preserveProducts);
@@ -2879,16 +2926,51 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   // Customers
   const addCustomer = (customerData: Omit<Customer, 'id' | 'currentDebt'>): Customer => {
+    const seq = customers.length + 1;
     const newCustomer: Customer = {
       ...customerData,
+      code: customerData.code?.trim().toUpperCase() || `CLI-${String(seq).padStart(3, '0')}`,
       id: generateClientUuid(),
       currentDebt: 0,
+      createdAt: customerData.createdAt || new Date().toISOString(),
     };
-    setCustomers((prev) => [...prev, newCustomer]);
+    setCustomers((prev) => [newCustomer, ...prev]);
     if (typeof navigator !== 'undefined' && navigator.onLine === false) {
       void enqueueSyncOperation('clients', 'CREATE', newCustomer.id, newCustomer);
     }
     return newCustomer;
+  };
+
+  const updateCustomer = (updated: Customer) => {
+    setCustomers((prev) => prev.map((c) => (c.id === updated.id ? updated : c)));
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      void enqueueSyncOperation('clients', 'UPDATE', updated.id, updated);
+    }
+  };
+
+  const deleteCustomer = (id: string): { ok: boolean; error?: string } => {
+    const target = customers.find((c) => c.id === id);
+    if (!target) {
+      return { ok: false, error: 'Client introuvable.' };
+    }
+    if (target.currentDebt > 0) {
+      return {
+        ok: false,
+        error: `Impossible de supprimer « ${target.name} » : ce client possède encore une créance de ${formatMoney(target.currentDebt)}. Enregistrez d'abord le règlement de sa dette.`,
+      };
+    }
+    setCustomers((prev) => prev.filter((c) => c.id !== id));
+    if (firebaseUser && (typeof navigator === 'undefined' || navigator.onLine)) {
+      const ownerId = sanitizeFirestoreId(firebaseUser.uid, 'owner');
+      const workspaceId = sanitizeFirestoreId(organization.id || `ws_${ownerId}`, 'ws');
+      void softDeleteEntityInFirestore({
+        uid: ownerId,
+        workspaceId,
+        subcollection: 'customers',
+        entityId: id,
+      }).catch(() => undefined);
+    }
+    return { ok: true };
   };
 
   // Shift closures
@@ -3042,10 +3124,30 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const updateSupplier = (updated: Supplier) => {
     setSuppliers((prev) => prev.map((s) => (s.id === updated.id ? updated : s)));
+    setPurchaseOrders((prev) =>
+      prev.map((po) => (po.supplierId === updated.id ? { ...po, supplierName: updated.name } : po))
+    );
   };
 
-  const deleteSupplier = (id: string) => {
+  const deleteSupplier = (id: string): { ok: boolean; error?: string } => {
+    const target = suppliers.find((s) => s.id === id);
+    if (!target) {
+      return { ok: false, error: 'Fournisseur introuvable.' };
+    }
+    const openOrders = purchaseOrders.filter(
+      (po) =>
+        po.supplierId === id &&
+        po.status !== 'ANNULE' &&
+        (po.status !== 'RECU' || po.totalTTC - po.amountPaid > 0)
+    );
+    if (openOrders.length > 0) {
+      return {
+        ok: false,
+        error: `Impossible de supprimer « ${target.name} » : ${openOrders.length} commande(s) active(s) ou non soldée(s) y sont rattachées.`,
+      };
+    }
     setSuppliers((prev) => prev.filter((s) => s.id !== id));
+    return { ok: true };
   };
 
   const applyPurchaseItemsToStock = (
@@ -3170,6 +3272,30 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
 
     setPurchaseOrders((prev) => [newOrder, ...prev]);
+
+    if (amountPaid > 0) {
+      const regSeq = settlements.filter((s) => s.direction === 'FOURNISSEUR').length + 1;
+      const regRef = `REG-FRN-${new Date().getFullYear()}-${String(regSeq).padStart(3, '0')}`;
+      const initialSettlement: Settlement = {
+        id: `reg-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        reference: regRef,
+        direction: 'FOURNISSEUR',
+        partyId: data.supplierId,
+        partyName: newOrder.supplierName,
+        boutiqueId: data.boutiqueId,
+        date: nowIso,
+        amount: amountPaid,
+        method: 'ESPECES',
+        targetId: newOrder.id,
+        targetReference: newOrder.orderNumber,
+        balanceBefore: totalTTC,
+        balanceAfter: Math.max(0, totalTTC - amountPaid),
+        notes: `Acompte initial sur bon ${newOrder.orderNumber}`,
+        recordedBy: currentUser.name,
+      };
+      setSettlements((prev) => [initialSettlement, ...prev]);
+    }
+
     return newOrder;
   };
 
@@ -3297,12 +3423,23 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     );
   };
 
-  const recordPurchasePayment = (orderId: string, amount: number) => {
-    if (amount <= 0) return;
+  const recordPurchasePayment = (
+    orderId: string,
+    amount: number,
+    method: SettlementMethod = 'ESPECES',
+    paymentReference?: string,
+    notes?: string
+  ): Settlement | null => {
+    const order = purchaseOrders.find((po) => po.id === orderId);
+    if (!order || order.status === 'ANNULE') return null;
+    const remaining = Math.max(0, order.totalTTC - order.amountPaid);
+    const applied = Math.min(remaining, Math.max(0, Math.round(amount)));
+    if (applied <= 0) return null;
+
     setPurchaseOrders((prev) =>
       prev.map((po) => {
         if (po.id !== orderId) return po;
-        const nextPaid = Math.min(po.totalTTC, po.amountPaid + Math.round(amount));
+        const nextPaid = Math.min(po.totalTTC, po.amountPaid + applied);
         const paymentStatus =
           nextPaid >= po.totalTTC ? 'PAYE' : nextPaid > 0 ? 'PARTIEL' : 'NON_PAYE';
         return {
@@ -3312,6 +3449,321 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         };
       })
     );
+
+    const nowIso = new Date().toISOString();
+    const seq = settlements.filter((s) => s.direction === 'FOURNISSEUR').length + 1;
+    const reference = `REG-FRN-${new Date().getFullYear()}-${String(seq).padStart(3, '0')}`;
+    const settlement: Settlement = {
+      id: `reg-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      reference,
+      direction: 'FOURNISSEUR',
+      partyId: order.supplierId,
+      partyName: order.supplierName,
+      boutiqueId: order.boutiqueId,
+      date: nowIso,
+      amount: applied,
+      method,
+      paymentReference: paymentReference?.trim() || undefined,
+      targetId: order.id,
+      targetReference: order.orderNumber,
+      balanceBefore: remaining,
+      balanceAfter: Math.max(0, remaining - applied),
+      notes: notes?.trim() || `Règlement bon d'achat ${order.orderNumber}`,
+      recordedBy: currentUser.name,
+    };
+    setSettlements((prev) => [settlement, ...prev]);
+
+    appendAuditLogs([
+      {
+        actionType: 'SETTLEMENT_RECORDED',
+        severity: 'INFO',
+        targetLabel: `${reference} · ${order.supplierName}`,
+        summary: `Règlement fournisseur de ${formatMoney(applied)} sur ${order.orderNumber}`,
+        boutiqueId: order.boutiqueId,
+        beforeValue: `Reste ${formatMoney(remaining)}`,
+        afterValue: `Reste ${formatMoney(Math.max(0, remaining - applied))}`,
+        financialImpact: -applied,
+        reason: notes?.trim() || paymentReference?.trim() || undefined,
+      },
+    ]);
+
+    return settlement;
+  };
+
+  const recordCustomerSettlement: AppContextType['recordCustomerSettlement'] = (data) => {
+    const customer = customers.find((c) => c.id === data.customerId);
+    if (!customer) {
+      return { ok: false, error: 'Client introuvable.' };
+    }
+    const cleanAmount = Math.round(data.amount);
+    if (!Number.isFinite(cleanAmount) || cleanAmount <= 0) {
+      return { ok: false, error: 'Le montant du règlement doit être supérieur à 0.' };
+    }
+    if (customer.currentDebt <= 0) {
+      return {
+        ok: false,
+        error: `Ce client (${customer.name}) n'a aucun encours de dette à régler.`,
+      };
+    }
+    const applied = Math.min(customer.currentDebt, cleanAmount);
+    const balanceBefore = customer.currentDebt;
+    const balanceAfter = Math.max(0, balanceBefore - applied);
+
+    setCustomers((prev) =>
+      prev.map((c) => (c.id === customer.id ? { ...c, currentDebt: balanceAfter } : c))
+    );
+
+    const linkedSale = data.saleId ? sales.find((s) => s.id === data.saleId) : undefined;
+    const seq = settlements.filter((s) => s.direction === 'CLIENT').length + 1;
+    const reference = `REG-CLI-${new Date().getFullYear()}-${String(seq).padStart(3, '0')}`;
+    const settlementDate = data.date ? new Date(data.date).toISOString() : new Date().toISOString();
+
+    const settlement: Settlement = {
+      id: `reg-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      reference,
+      direction: 'CLIENT',
+      partyId: customer.id,
+      partyName: customer.name,
+      boutiqueId: data.boutiqueId,
+      date: settlementDate,
+      amount: applied,
+      method: data.method,
+      paymentReference: data.paymentReference?.trim() || undefined,
+      targetId: linkedSale?.id,
+      targetReference: linkedSale?.ticketNumber,
+      balanceBefore,
+      balanceAfter,
+      notes: data.notes?.trim() || undefined,
+      recordedBy: currentUser.name,
+    };
+
+    setSettlements((prev) => [settlement, ...prev]);
+
+    appendAuditLogs([
+      {
+        actionType: 'SETTLEMENT_RECORDED',
+        severity: 'INFO',
+        targetLabel: `${reference} · ${customer.name}`,
+        summary: `Encaissement règlement client de ${formatMoney(applied)} (${customer.name})`,
+        boutiqueId: data.boutiqueId,
+        beforeValue: `Dette ${formatMoney(balanceBefore)}`,
+        afterValue: `Dette ${formatMoney(balanceAfter)}`,
+        financialImpact: applied,
+        reason: data.notes?.trim() || data.paymentReference?.trim() || undefined,
+      },
+    ]);
+
+    return { ok: true, settlement };
+  };
+
+  const recordSupplierSettlement: AppContextType['recordSupplierSettlement'] = (data) => {
+    const supplier = suppliers.find((s) => s.id === data.supplierId);
+    if (!supplier) {
+      return { ok: false, error: 'Fournisseur introuvable.' };
+    }
+    const cleanAmount = Math.round(data.amount);
+    if (!Number.isFinite(cleanAmount) || cleanAmount <= 0) {
+      return { ok: false, error: 'Le montant du règlement doit être supérieur à 0.' };
+    }
+
+    if (data.orderId) {
+      const targetOrder = purchaseOrders.find((po) => po.id === data.orderId);
+      if (!targetOrder || targetOrder.status === 'ANNULE') {
+        return { ok: false, error: 'Bon de commande introuvable ou annulé.' };
+      }
+      const remaining = Math.max(0, targetOrder.totalTTC - targetOrder.amountPaid);
+      if (remaining <= 0) {
+        return { ok: false, error: `Le bon ${targetOrder.orderNumber} est déjà intégralement réglé.` };
+      }
+      const created = recordPurchasePayment(
+        targetOrder.id,
+        Math.min(remaining, cleanAmount),
+        data.method,
+        data.paymentReference,
+        data.notes
+      );
+      if (!created) {
+        return { ok: false, error: 'Impossible d’enregistrer ce règlement.' };
+      }
+      return { ok: true, settlement: created };
+    }
+
+    // Allocation chronologique automatique sur les bons non soldés du fournisseur
+    const unpaidOrders = purchaseOrders
+      .filter(
+        (po) =>
+          po.supplierId === supplier.id &&
+          po.status !== 'ANNULE' &&
+          po.totalTTC - po.amountPaid > 0
+      )
+      .sort((a, b) => new Date(a.date).getTime() - new Date(b.date).getTime());
+
+    const totalDebt = unpaidOrders.reduce(
+      (sum, po) => sum + Math.max(0, po.totalTTC - po.amountPaid),
+      0
+    );
+
+    if (totalDebt <= 0) {
+      return {
+        ok: false,
+        error: `Aucune dette en attente pour le fournisseur ${supplier.name}.`,
+      };
+    }
+
+    let remainingToAllocate = Math.min(cleanAmount, totalDebt);
+    const totalApplied = remainingToAllocate;
+    const allocations = new Map<string, number>();
+    const allocatedRefs: string[] = [];
+
+    for (const po of unpaidOrders) {
+      if (remainingToAllocate <= 0) break;
+      const poBalance = Math.max(0, po.totalTTC - po.amountPaid);
+      const take = Math.min(poBalance, remainingToAllocate);
+      if (take > 0) {
+        allocations.set(po.id, take);
+        allocatedRefs.push(po.orderNumber);
+        remainingToAllocate -= take;
+      }
+    }
+
+    setPurchaseOrders((prev) =>
+      prev.map((po) => {
+        const add = allocations.get(po.id);
+        if (!add) return po;
+        const nextPaid = Math.min(po.totalTTC, po.amountPaid + add);
+        const paymentStatus =
+          nextPaid >= po.totalTTC ? 'PAYE' : nextPaid > 0 ? 'PARTIEL' : 'NON_PAYE';
+        return {
+          ...po,
+          amountPaid: nextPaid,
+          paymentStatus,
+        };
+      })
+    );
+
+    const seq = settlements.filter((s) => s.direction === 'FOURNISSEUR').length + 1;
+    const reference = `REG-FRN-${new Date().getFullYear()}-${String(seq).padStart(3, '0')}`;
+    const settlementDate = data.date ? new Date(data.date).toISOString() : new Date().toISOString();
+    const balanceAfter = Math.max(0, totalDebt - totalApplied);
+
+    const settlement: Settlement = {
+      id: `reg-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      reference,
+      direction: 'FOURNISSEUR',
+      partyId: supplier.id,
+      partyName: supplier.name,
+      boutiqueId: data.boutiqueId,
+      date: settlementDate,
+      amount: totalApplied,
+      method: data.method,
+      paymentReference: data.paymentReference?.trim() || undefined,
+      targetReference: allocatedRefs.join(', '),
+      balanceBefore: totalDebt,
+      balanceAfter,
+      notes:
+        data.notes?.trim() ||
+        `Règlement global (${allocatedRefs.length} bon(s) : ${allocatedRefs.join(', ')})`,
+      recordedBy: currentUser.name,
+    };
+
+    setSettlements((prev) => [settlement, ...prev]);
+
+    appendAuditLogs([
+      {
+        actionType: 'SETTLEMENT_RECORDED',
+        severity: 'INFO',
+        targetLabel: `${reference} · ${supplier.name}`,
+        summary: `Décaissement fournisseur de ${formatMoney(totalApplied)} (${supplier.name})`,
+        boutiqueId: data.boutiqueId,
+        beforeValue: `Dette ${formatMoney(totalDebt)}`,
+        afterValue: `Dette ${formatMoney(balanceAfter)}`,
+        financialImpact: -totalApplied,
+        reason: data.notes?.trim() || allocatedRefs.join(', ') || undefined,
+      },
+    ]);
+
+    return { ok: true, settlement };
+  };
+
+  const deleteSettlement = (id: string): { ok: boolean; error?: string } => {
+    if (currentUser.role === 'VENDEUR') {
+      return {
+        ok: false,
+        error: 'Seul le Gérant, Comptable ou Administrateur peut annuler un règlement.',
+      };
+    }
+    const target = settlements.find((s) => s.id === id);
+    if (!target) {
+      return { ok: false, error: 'Règlement introuvable.' };
+    }
+
+    if (target.direction === 'CLIENT') {
+      setCustomers((prev) =>
+        prev.map((c) =>
+          c.id === target.partyId ? { ...c, currentDebt: c.currentDebt + target.amount } : c
+        )
+      );
+    } else if (target.direction === 'FOURNISSEUR') {
+      if (target.targetId) {
+        setPurchaseOrders((prev) =>
+          prev.map((po) => {
+            if (po.id !== target.targetId) return po;
+            const nextPaid = Math.max(0, po.amountPaid - target.amount);
+            const paymentStatus =
+              nextPaid >= po.totalTTC && po.totalTTC > 0
+                ? 'PAYE'
+                : nextPaid > 0
+                ? 'PARTIEL'
+                : 'NON_PAYE';
+            return { ...po, amountPaid: nextPaid, paymentStatus };
+          })
+        );
+      } else {
+        // Annuler en sens inverse sur les commandes payées de ce fournisseur
+        let toRevert = target.amount;
+        const supplierOrders = [...purchaseOrders]
+          .filter((po) => po.supplierId === target.partyId && po.amountPaid > 0)
+          .sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
+        const revertMap = new Map<string, number>();
+        for (const po of supplierOrders) {
+          if (toRevert <= 0) break;
+          const take = Math.min(po.amountPaid, toRevert);
+          if (take > 0) {
+            revertMap.set(po.id, take);
+            toRevert -= take;
+          }
+        }
+        setPurchaseOrders((prev) =>
+          prev.map((po) => {
+            const sub = revertMap.get(po.id);
+            if (!sub) return po;
+            const nextPaid = Math.max(0, po.amountPaid - sub);
+            const paymentStatus =
+              nextPaid >= po.totalTTC && po.totalTTC > 0
+                ? 'PAYE'
+                : nextPaid > 0
+                ? 'PARTIEL'
+                : 'NON_PAYE';
+            return { ...po, amountPaid: nextPaid, paymentStatus };
+          })
+        );
+      }
+    }
+
+    setSettlements((prev) => prev.filter((s) => s.id !== id));
+    appendAuditLogs([
+      {
+        actionType: 'SETTLEMENT_RECORDED',
+        severity: 'CRITICAL',
+        targetLabel: target.reference,
+        summary: `Annulation du règlement ${target.reference} (${target.partyName})`,
+        boutiqueId: target.boutiqueId,
+        beforeValue: formatMoney(target.amount),
+        afterValue: 'Annulé (solde rétabli)',
+        financialImpact: target.direction === 'CLIENT' ? -target.amount : target.amount,
+      },
+    ]);
+    return { ok: true };
   };
 
   const deletePurchaseOrder = (orderId: string, revertStock = false) => {
@@ -3383,6 +3835,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     inventoryHistory,
     suppliers,
     purchaseOrders,
+    settlements,
     auditLogs,
   });
 
@@ -3428,6 +3881,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     if (Array.isArray(snap.suppliers)) setSuppliers(snap.suppliers as Supplier[]);
     if (Array.isArray(snap.purchaseOrders))
       setPurchaseOrders(snap.purchaseOrders as PurchaseOrder[]);
+    if (Array.isArray(snap.settlements))
+      setSettlements(snap.settlements as Settlement[]);
     if (Array.isArray(snap.auditLogs)) setAuditLogs(snap.auditLogs as AuditLogEntry[]);
 
     return { ok: true };
@@ -3448,6 +3903,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     localStorage.removeItem(`${STORAGE_KEY_PREFIX}inventory_history`);
     localStorage.removeItem(`${STORAGE_KEY_PREFIX}suppliers`);
     localStorage.removeItem(`${STORAGE_KEY_PREFIX}purchase_orders`);
+    localStorage.removeItem(`${STORAGE_KEY_PREFIX}settlements`);
     localStorage.removeItem(`${STORAGE_KEY_PREFIX}held_invoices`);
     localStorage.removeItem(`${STORAGE_KEY_PREFIX}audit_logs`);
 
@@ -3484,6 +3940,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setInventoryHistory([]);
     setSuppliers([]);
     setPurchaseOrders([]);
+    setSettlements([]);
     setHeldInvoices([]);
     setAuditLogs([]);
     void clearOperationalDataInDexie(false);
@@ -3544,6 +4001,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         processReturn,
         customers,
         addCustomer,
+        updateCustomer,
+        deleteCustomer,
         holdInvoiceSettings,
         heldInvoices: activeHeldInvoices,
         holdCurrentCart,
@@ -3568,6 +4027,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         updatePurchaseOrderStatus,
         recordPurchasePayment,
         deletePurchaseOrder,
+        settlements,
+        recordCustomerSettlement,
+        recordSupplierSettlement,
+        deleteSettlement,
         salesRepGoals,
         updateSalesRepGoal,
         auditLogs,

@@ -42,6 +42,7 @@ import { ReceiptModal } from './ReceiptModal';
 import { ShiftClosureModal } from './ShiftClosureModal';
 import { ReturnsModal } from './ReturnsModal';
 import { RecentReceiptsPanel } from './RecentReceiptsPanel';
+import { CustomerModal } from '../clients/CustomerModal';
 import {
   findExactProductMatch,
   getProductDisplayRef,
@@ -67,7 +68,6 @@ export const POSScreen: React.FC = () => {
     formatMoney,
     recordSale,
     customers,
-    addCustomer,
     getProductStockInBoutique,
     getCashRegisterSummary,
     addExpense,
@@ -94,9 +94,6 @@ export const POSScreen: React.FC = () => {
   const [cart, setCart] = useState<CartItem[]>([]);
   const [selectedCustomer, setSelectedCustomer] = useState<Customer | null>(null);
   const [showNewCustomerModal, setShowNewCustomerModal] = useState(false);
-  const [newCustName, setNewCustName] = useState('');
-  const [newCustPhone, setNewCustPhone] = useState('');
-  const [newCustMaxCredit, setNewCustMaxCredit] = useState(200000);
 
   // Checkout & Payment Modals
   const [showPaymentModal, setShowPaymentModal] = useState(false);
@@ -546,21 +543,6 @@ export const POSScreen: React.FC = () => {
     clearCart();
     setIsReturnMode(false);
     setCompletedSale(newSale);
-  };
-
-  // Quick customer creation
-  const handleCreateCustomer = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!newCustName.trim()) return;
-    const created = addCustomer({
-      name: newCustName.trim(),
-      phone: newCustPhone.trim(),
-      maxCredit: newCustMaxCredit,
-    });
-    setSelectedCustomer(created);
-    setShowNewCustomerModal(false);
-    setNewCustName('');
-    setNewCustPhone('');
   };
 
   const handleSaveCashExpense = (e: React.FormEvent) => {
@@ -1028,12 +1010,32 @@ export const POSScreen: React.FC = () => {
               >
                 <Plus className="w-3.5 h-3.5" />
               </button>
+              {canAccessTab('clients') && (
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('clients')}
+                  className="p-1.5 bg-slate-800 hover:bg-slate-700 border border-slate-700 rounded-lg text-slate-300 hover:text-emerald-400 transition-colors"
+                  title="Ouvrir le fichier Clients & Crédit"
+                >
+                  <Users className="w-3.5 h-3.5" />
+                </button>
+              )}
             </div>
 
-            {selectedCustomer && selectedCustomer.currentDebt > 0 && (
-              <div className="p-2 bg-amber-950/30 border border-amber-800/40 rounded text-[11px] text-amber-300 flex justify-between items-center">
-                <span>Encours / Crédit en cours :</span>
-                <span className="font-mono font-bold">{formatMoney(selectedCustomer.currentDebt)}</span>
+            {selectedCustomer && (selectedCustomer.currentDebt > 0 || selectedCustomer.maxCredit > 0) && (
+              <div className="p-2 bg-amber-950/30 border border-amber-800/40 rounded text-[11px] text-amber-300 space-y-0.5">
+                <div className="flex justify-between items-center">
+                  <span>Encours / Crédit en cours :</span>
+                  <span className="font-mono font-bold">{formatMoney(selectedCustomer.currentDebt)}</span>
+                </div>
+                {selectedCustomer.maxCredit > 0 && (
+                  <div className="flex justify-between items-center text-[10px] text-slate-400">
+                    <span>Crédit disponible :</span>
+                    <span className="font-mono text-emerald-300">
+                      {formatMoney(Math.max(0, selectedCustomer.maxCredit - selectedCustomer.currentDebt))}
+                    </span>
+                  </div>
+                )}
               </div>
             )}
           </div>
@@ -1604,6 +1606,25 @@ export const POSScreen: React.FC = () => {
                         <span>Plafond autorisé :</span>
                         <span className="font-mono">{formatMoney(selectedCustomer.maxCredit)}</span>
                       </div>
+                      <div className="flex justify-between text-[11px] text-slate-400">
+                        <span>Disponible avant vente :</span>
+                        <span className="font-mono text-emerald-400">
+                          {formatMoney(Math.max(0, selectedCustomer.maxCredit - selectedCustomer.currentDebt))}
+                        </span>
+                      </div>
+                      {selectedCustomer.maxCredit > 0 &&
+                        selectedCustomer.currentDebt + total > selectedCustomer.maxCredit && (
+                          <div className="mt-2 p-2 bg-amber-500/15 border border-amber-500/40 rounded text-[11px] text-amber-200 flex items-start gap-2">
+                            <AlertCircle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+                            <span>
+                              Attention : ce crédit dépasse le plafond autorisé de{' '}
+                              <strong className="font-mono">
+                                {formatMoney(selectedCustomer.currentDebt + total - selectedCustomer.maxCredit)}
+                              </strong>
+                              .
+                            </span>
+                          </div>
+                        )}
                     </div>
                   )}
                 </div>
@@ -1705,60 +1726,13 @@ export const POSScreen: React.FC = () => {
         </div>
       )}
 
-      {/* New Customer Quick Modal */}
+      {/* New Customer Modal */}
       {showNewCustomerModal && (
-        <div className="fixed inset-0 bg-slate-950/80 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-          <div className="bg-slate-900 border border-slate-800 rounded-xl p-5 max-w-sm w-full shadow-2xl">
-            <h3 className="text-sm font-bold text-white mb-3">Enregistrer un Client</h3>
-            <form onSubmit={handleCreateCustomer} className="space-y-3">
-              <div>
-                <label className="block text-xs text-slate-400 mb-1">Nom ou Entreprise :</label>
-                <input
-                  type="text"
-                  required
-                  placeholder="Ex: Société Teranga SARL"
-                  value={newCustName}
-                  onChange={(e) => setNewCustName(e.target.value)}
-                  className="w-full px-3 py-1.5 bg-slate-800 border border-slate-700 rounded text-xs text-white"
-                />
-              </div>
-              <div>
-                <label className="block text-xs text-slate-400 mb-1">Téléphone (WhatsApp) :</label>
-                <input
-                  type="text"
-                  placeholder="Ex: +221 77 123 45 67"
-                  value={newCustPhone}
-                  onChange={(e) => setNewCustPhone(e.target.value)}
-                  className="w-full px-3 py-1.5 bg-slate-800 border border-slate-700 rounded text-xs text-white font-mono"
-                />
-              </div>
-              <div>
-                <label className="block text-xs text-slate-400 mb-1">Plafond de Crédit Autorisé (FCFA) :</label>
-                <input
-                  type="number"
-                  value={newCustMaxCredit}
-                  onChange={(e) => setNewCustMaxCredit(Number(e.target.value) || 0)}
-                  className="w-full px-3 py-1.5 bg-slate-800 border border-slate-700 rounded text-xs text-white font-mono"
-                />
-              </div>
-              <div className="flex items-center justify-end gap-2 pt-2">
-                <button
-                  type="button"
-                  onClick={() => setShowNewCustomerModal(false)}
-                  className="px-3 py-1.5 text-xs text-slate-400 hover:text-white"
-                >
-                  Annuler
-                </button>
-                <button
-                  type="submit"
-                  className="px-4 py-1.5 text-xs font-bold bg-emerald-500 hover:bg-emerald-400 text-slate-950 rounded"
-                >
-                  Ajouter le client
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
+        <CustomerModal
+          customer={null}
+          onClose={() => setShowNewCustomerModal(false)}
+          onCreated={(created) => setSelectedCustomer(created)}
+        />
       )}
 
       {/* Printable / Shareable Receipt Modal when sale is completed */}

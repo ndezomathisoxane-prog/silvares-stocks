@@ -1,6 +1,12 @@
 import React, { useState, useMemo, useEffect } from 'react';
 import { useApp } from '../../context/AppContext';
-import { PurchaseOrder, PurchaseOrderStatus, Supplier } from '../../types';
+import {
+  PurchaseOrder,
+  PurchaseOrderStatus,
+  Settlement,
+  SettlementMethod,
+  Supplier,
+} from '../../types';
 import {
   ShoppingCart,
   Truck,
@@ -18,6 +24,7 @@ import {
   Phone,
   MapPin,
   Send,
+  AlertCircle,
 } from 'lucide-react';
 import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
@@ -25,6 +32,8 @@ import { loadLogoForPdf } from '../../utils/organizationLogo';
 import { PurchaseOrderModal } from './PurchaseOrderModal';
 import { PurchaseReceptionModal } from './PurchaseReceptionModal';
 import { SupplierModal } from './SupplierModal';
+import { SettlementModal, SETTLEMENT_METHOD_LABELS } from '../settlements/SettlementModal';
+import { SettlementReceiptModal } from '../settlements/SettlementReceiptModal';
 
 const sanitizePdfText = (value: string): string => value.replace(/[\u00A0\u202F]/g, ' ');
 
@@ -64,10 +73,17 @@ export const PurchasesScreen: React.FC = () => {
   const [defaultOrderSupplierId, setDefaultOrderSupplierId] = useState<string | undefined>();
   const [showSupplierModal, setShowSupplierModal] = useState(false);
   const [editingSupplier, setEditingSupplier] = useState<Supplier | null>(null);
+  const [confirmDeleteSupplier, setConfirmDeleteSupplier] = useState<Supplier | null>(null);
+  const [supplierActionError, setSupplierActionError] = useState<string | null>(null);
 
   // Payment prompt modal state
   const [payingOrder, setPayingOrder] = useState<PurchaseOrder | null>(null);
   const [paymentAmount, setPaymentAmount] = useState<number>(0);
+  const [paymentMethod, setPaymentMethod] = useState<SettlementMethod>('ESPECES');
+  const [paymentReference, setPaymentReference] = useState('');
+  const [paymentNotes, setPaymentNotes] = useState('');
+  const [settlingSupplierId, setSettlingSupplierId] = useState<string | null>(null);
+  const [receiptSettlement, setReceiptSettlement] = useState<Settlement | null>(null);
 
   // Scoped orders
   const scopedOrders = useMemo(() => {
@@ -143,13 +159,25 @@ export const PurchasesScreen: React.FC = () => {
     const remaining = Math.max(0, order.totalTTC - order.amountPaid);
     setPayingOrder(order);
     setPaymentAmount(remaining);
+    setPaymentMethod('ESPECES');
+    setPaymentReference('');
+    setPaymentNotes('');
   };
 
   const handleConfirmPayment = (e: React.FormEvent) => {
     e.preventDefault();
     if (!payingOrder || paymentAmount <= 0) return;
-    recordPurchasePayment(payingOrder.id, paymentAmount);
+    const created = recordPurchasePayment(
+      payingOrder.id,
+      paymentAmount,
+      paymentMethod,
+      paymentReference,
+      paymentNotes
+    );
     setPayingOrder(null);
+    if (created) {
+      setReceiptSettlement(created);
+    }
   };
 
   const handleExportOrderPdf = async (order: PurchaseOrder) => {
@@ -839,12 +867,49 @@ export const PurchasesScreen: React.FC = () => {
             </button>
           </div>
 
+          {supplierActionError && (
+            <div className="mx-4 mt-4 p-3 bg-rose-950/50 border border-rose-500/40 rounded-xl text-xs text-rose-300 flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <AlertCircle className="w-4 h-4 text-rose-400 shrink-0" />
+                <span>{supplierActionError}</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSupplierActionError(null)}
+                className="text-rose-200 hover:text-white font-semibold"
+              >
+                Fermer
+              </button>
+            </div>
+          )}
+
+          {filteredSuppliers.length === 0 ? (
+            <div className="p-12 text-center space-y-3">
+              <Truck className="w-8 h-8 text-slate-600 mx-auto" />
+              <div className="text-xs text-slate-400">
+                {suppliers.length === 0
+                  ? 'Aucun fournisseur enregistré dans votre répertoire.'
+                  : 'Aucun fournisseur ne correspond à votre recherche.'}
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setEditingSupplier(null);
+                  setShowSupplierModal(true);
+                }}
+                className="px-4 py-1.5 bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-xs rounded-lg transition-colors"
+              >
+                Ajouter un fournisseur
+              </button>
+            </div>
+          ) : (
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 p-4">
             {filteredSuppliers.map((sup) => {
               const supOrders = purchaseOrders.filter(
                 (po) => po.supplierId === sup.id && po.status !== 'ANNULE'
               );
               const totalOrdered = supOrders.reduce((s, po) => s + po.totalTTC, 0);
+              const totalPaid = supOrders.reduce((s, po) => s + po.amountPaid, 0);
               const outstandingDebt = supOrders.reduce(
                 (s, po) => s + Math.max(0, po.totalTTC - po.amountPaid),
                 0
@@ -879,13 +944,8 @@ export const PurchasesScreen: React.FC = () => {
                         <button
                           type="button"
                           onClick={() => {
-                            if (
-                              window.confirm(
-                                `Supprimer le fournisseur "${sup.name}" du répertoire ?`
-                              )
-                            ) {
-                              deleteSupplier(sup.id);
-                            }
+                            setSupplierActionError(null);
+                            setConfirmDeleteSupplier(sup);
                           }}
                           className="p-1.5 text-slate-500 hover:text-rose-400 hover:bg-slate-800 rounded transition-colors"
                           title="Supprimer"
@@ -907,19 +967,30 @@ export const PurchasesScreen: React.FC = () => {
                           {sup.city}
                         </span>
                       </div>
+                      {sup.taxId && (
+                        <div className="text-[10px] font-mono text-slate-500">
+                          NINEA / NIF : {sup.taxId}
+                        </div>
+                      )}
                     </div>
                   </div>
 
                   <div className="pt-3 border-t border-slate-800 space-y-2.5">
-                    <div className="grid grid-cols-2 gap-2 text-xs">
+                    <div className="grid grid-cols-3 gap-2 text-xs">
                       <div>
-                        <div className="text-[10px] text-slate-500">Total Commandé</div>
+                        <div className="text-[10px] text-slate-500">Commandé</div>
                         <div className="font-mono font-bold text-slate-200 tabular-nums">
                           {formatMoney(totalOrdered)}
                         </div>
                       </div>
+                      <div>
+                        <div className="text-[10px] text-slate-500">Réglé</div>
+                        <div className="font-mono font-semibold text-emerald-400 tabular-nums">
+                          {formatMoney(totalPaid)}
+                        </div>
+                      </div>
                       <div className="text-right">
-                        <div className="text-[10px] text-slate-500">Solde à Payer</div>
+                        <div className="text-[10px] text-slate-500">Reste Dû</div>
                         <div
                           className={`font-mono font-bold tabular-nums ${
                             outstandingDebt > 0 ? 'text-amber-400' : 'text-emerald-400'
@@ -930,21 +1001,34 @@ export const PurchasesScreen: React.FC = () => {
                       </div>
                     </div>
 
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setDefaultOrderSupplierId(sup.id);
-                        setShowOrderModal(true);
-                      }}
-                      className="w-full py-1.5 bg-slate-800 hover:bg-slate-700 border border-slate-700 rounded-lg text-xs font-semibold text-emerald-400 transition-colors"
-                    >
-                      Passer commande
-                    </button>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setDefaultOrderSupplierId(sup.id);
+                          setShowOrderModal(true);
+                        }}
+                        className="flex-1 py-1.5 bg-slate-800 hover:bg-slate-700 border border-slate-700 rounded-lg text-xs font-semibold text-emerald-400 transition-colors"
+                      >
+                        Commander
+                      </button>
+                      {outstandingDebt > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => setSettlingSupplierId(sup.id)}
+                          className="flex items-center justify-center gap-1 px-3 py-1.5 bg-amber-400 hover:bg-amber-300 text-slate-950 font-bold rounded-lg text-xs transition-colors whitespace-nowrap"
+                        >
+                          <Wallet className="w-3.5 h-3.5" />
+                          <span>Régler</span>
+                        </button>
+                      )}
+                    </div>
                   </div>
                 </div>
               );
             })}
           </div>
+          )}
         </div>
       )}
 
@@ -1044,7 +1128,7 @@ export const PurchasesScreen: React.FC = () => {
         <div className="fixed inset-0 bg-slate-950/80 backdrop-blur-sm z-50 flex items-center justify-center p-4">
           <form
             onSubmit={handleConfirmPayment}
-            className="bg-slate-900 border border-slate-800 rounded-xl p-5 max-w-sm w-full shadow-2xl space-y-4 text-xs"
+            className="bg-slate-900 border border-slate-800 rounded-xl p-5 max-w-md w-full shadow-2xl space-y-4 text-xs"
           >
             <div>
               <h3 className="text-sm font-bold text-white">
@@ -1074,17 +1158,58 @@ export const PurchasesScreen: React.FC = () => {
               </div>
             </div>
 
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="block text-slate-300 font-medium mb-1">
+                  Montant versé (FCFA)
+                </label>
+                <input
+                  type="number"
+                  min={1}
+                  max={Math.max(1, payingOrder.totalTTC - payingOrder.amountPaid)}
+                  value={paymentAmount}
+                  onChange={(e) => setPaymentAmount(Number(e.target.value) || 0)}
+                  className="w-full px-3 py-2 bg-slate-800 border border-slate-700 rounded-lg text-white font-mono font-bold focus:outline-none focus:border-emerald-500"
+                />
+              </div>
+
+              <div>
+                <label className="block text-slate-300 font-medium mb-1">Mode de règlement</label>
+                <select
+                  value={paymentMethod}
+                  onChange={(e) => setPaymentMethod(e.target.value as SettlementMethod)}
+                  className="w-full px-3 py-2 bg-slate-800 border border-slate-700 rounded-lg text-white focus:outline-none focus:border-emerald-500"
+                >
+                  {(Object.keys(SETTLEMENT_METHOD_LABELS) as SettlementMethod[]).map((m) => (
+                    <option key={m} value={m}>
+                      {SETTLEMENT_METHOD_LABELS[m]}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+
             <div>
               <label className="block text-slate-300 font-medium mb-1">
-                Montant versé (FCFA)
+                N° Pièce / Référence transaction
               </label>
               <input
-                type="number"
-                min={1}
-                max={Math.max(1, payingOrder.totalTTC - payingOrder.amountPaid)}
-                value={paymentAmount}
-                onChange={(e) => setPaymentAmount(Number(e.target.value) || 0)}
-                className="w-full px-3 py-2 bg-slate-800 border border-slate-700 rounded-lg text-white font-mono font-bold focus:outline-none focus:border-emerald-500"
+                type="text"
+                placeholder="Ex: CHQ-1042, VIR-021, ID MoMo..."
+                value={paymentReference}
+                onChange={(e) => setPaymentReference(e.target.value)}
+                className="w-full px-3 py-2 bg-slate-800 border border-slate-700 rounded-lg text-white font-mono focus:outline-none focus:border-emerald-500"
+              />
+            </div>
+
+            <div>
+              <label className="block text-slate-300 font-medium mb-1">Observations</label>
+              <input
+                type="text"
+                placeholder="Optionnel..."
+                value={paymentNotes}
+                onChange={(e) => setPaymentNotes(e.target.value)}
+                className="w-full px-3 py-2 bg-slate-800 border border-slate-700 rounded-lg text-white focus:outline-none focus:border-emerald-500"
               />
             </div>
 
@@ -1100,10 +1225,69 @@ export const PurchasesScreen: React.FC = () => {
                 type="submit"
                 className="px-4 py-1.5 bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold rounded-lg transition-colors"
               >
-                Valider le règlement
+                Valider &amp; Éditer Reçu
               </button>
             </div>
           </form>
+        </div>
+      )}
+
+      {settlingSupplierId && (
+        <SettlementModal
+          initialDirection="FOURNISSEUR"
+          initialPartyId={settlingSupplierId}
+          lockDirection
+          onClose={() => setSettlingSupplierId(null)}
+          onRecorded={(st) => setReceiptSettlement(st)}
+        />
+      )}
+
+      {receiptSettlement && (
+        <SettlementReceiptModal
+          settlement={receiptSettlement}
+          onClose={() => setReceiptSettlement(null)}
+        />
+      )}
+
+      {confirmDeleteSupplier && (
+        <div className="fixed inset-0 bg-slate-950/80 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+          <div className="bg-slate-900 border border-slate-800 rounded-xl p-5 max-w-md w-full shadow-2xl space-y-4 text-xs">
+            <div className="flex items-start gap-3">
+              <div className="p-2 rounded-lg bg-rose-500/10 border border-rose-500/30 text-rose-400 shrink-0">
+                <Trash2 className="w-4 h-4" />
+              </div>
+              <div>
+                <h3 className="text-sm font-bold text-white">
+                  Supprimer le fournisseur {confirmDeleteSupplier.name} ?
+                </h3>
+                <p className="text-slate-400 mt-1">
+                  Cette action retirera la fiche fournisseur du répertoire actif.
+                </p>
+              </div>
+            </div>
+            <div className="flex items-center justify-end gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => setConfirmDeleteSupplier(null)}
+                className="px-3.5 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-lg font-medium transition-colors"
+              >
+                Annuler
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const res = deleteSupplier(confirmDeleteSupplier.id);
+                  if (!res.ok) {
+                    setSupplierActionError(res.error || 'Impossible de supprimer ce fournisseur.');
+                  }
+                  setConfirmDeleteSupplier(null);
+                }}
+                className="px-4 py-1.5 bg-rose-600 hover:bg-rose-500 text-white font-bold rounded-lg transition-colors"
+              >
+                Confirmer la suppression
+              </button>
+            </div>
+          </div>
         </div>
       )}
     </div>

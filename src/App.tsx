@@ -14,6 +14,8 @@ import { Sidebar } from './components/Sidebar';
 import { POSScreen } from './components/pos/POSScreen';
 import { StockScreen } from './components/stock/StockScreen';
 import { PurchasesScreen } from './components/purchases/PurchasesScreen';
+import { ClientsScreen } from './components/clients/ClientsScreen';
+import { SettlementsScreen } from './components/settlements/SettlementsScreen';
 import { AnalyticsScreen } from './components/analytics/AnalyticsScreen';
 import { SalesRepsScreen } from './components/sales/SalesRepsScreen';
 import { ExpensesScreen } from './components/expenses/ExpensesScreen';
@@ -58,10 +60,14 @@ const MainContent: React.FC = () => {
 
         {/* Main Viewport Screen */}
         <main className="flex-1 pb-12">
-          {(activeTab === 'pos' || (isSeller && activeTab !== 'expenses')) && <POSScreen />}
+          {(activeTab === 'pos' || (isSeller && activeTab !== 'expenses' && activeTab !== 'clients')) && (
+            <POSScreen />
+          )}
+          {activeTab === 'clients' && <ClientsScreen />}
           {activeTab === 'expenses' && <ExpensesScreen />}
           {!isSeller && activeTab === 'stock' && <StockScreen />}
           {!isSeller && activeTab === 'purchases' && <PurchasesScreen />}
+          {!isSeller && activeTab === 'settlements' && <SettlementsScreen />}
           {!isSeller && activeTab === 'analytics' && <AnalyticsScreen />}
           {!isSeller && activeTab === 'sales_reps' && <SalesRepsScreen />}
           {!isSeller && activeTab === 'alerts' && <SyncAlertsScreen />}

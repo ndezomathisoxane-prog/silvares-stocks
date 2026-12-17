@@ -24,6 +24,7 @@ const ACTION_TYPE_LABELS: Record<AuditActionType, string> = {
   EXPENSE_MODERATION: 'Modération dépense',
   USER_ROLE_ACCESS: 'Rôles & Accès utilisateurs',
   PRODUCT_DELETE: 'Suppression produit',
+  SETTLEMENT_RECORDED: 'Règlement client / fournisseur',
 };
 
 const SEVERITY_CONFIG: Record<
@@ -65,6 +66,8 @@ const getActionIcon = (type: AuditActionType) => {
       return UserCog;
     case 'PRODUCT_DELETE':
       return Trash2;
+    case 'SETTLEMENT_RECORDED':
+      return Wallet;
   }
 };
 
@@ -314,6 +317,7 @@ export const AuditLogPanel: React.FC = () => {
           <option value="EXPENSE_MODERATION">Modération dépense</option>
           <option value="USER_ROLE_ACCESS">Rôles &amp; Accès utilisateurs</option>
           <option value="PRODUCT_DELETE">Suppression produit</option>
+          <option value="SETTLEMENT_RECORDED">Règlement client / fournisseur</option>
         </select>
 
         <select
