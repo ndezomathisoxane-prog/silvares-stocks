@@ -235,11 +235,14 @@ export const SubscriptionProvider: React.FC<{ children: React.ReactNode }> = ({ 
   const refreshStatus = useCallback(async () => {
     if (!isAuthenticated || !token || !organisation?.id) return;
     setIsLoading(true);
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => controller.abort(), 4000);
     try {
       const res = await fetch('/api/subscription/status', {
         headers: {
           Authorization: `Bearer ${token}`,
         },
+        signal: controller.signal,
       });
       if (!res.ok) return;
       const data = (await res.json()) as SubscriptionStatus;
@@ -252,6 +255,7 @@ export const SubscriptionProvider: React.FC<{ children: React.ReactNode }> = ({ 
     } catch {
       // Keep cached state if backend is momentarily unreachable
     } finally {
+      window.clearTimeout(timer);
       setIsLoading(false);
     }
   }, [isAuthenticated, token, organisation?.id, applyServerStatus, setPendingCheckout]);

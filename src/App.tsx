@@ -3,32 +3,76 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useEffect, useState } from 'react';
+import React, { Suspense, lazy, useEffect, useState } from 'react';
 import { AuthProvider } from './context/AuthContext';
 import { FirebaseProvider } from './context/FirebaseContext';
 import { AppProvider, useApp } from './context/AppContext';
 import { SubscriptionProvider } from './context/SubscriptionContext';
 import { ErrorBoundary } from './components/ErrorBoundary';
-import { Header } from './components/Header';
-import { Sidebar } from './components/Sidebar';
-import { POSScreen } from './components/pos/POSScreen';
-import { CommercialScreen } from './components/commercial/CommercialScreen';
-import { StockScreen } from './components/stock/StockScreen';
-import { PurchasesScreen } from './components/purchases/PurchasesScreen';
-import { ClientsScreen } from './components/clients/ClientsScreen';
-import { SettlementsScreen } from './components/settlements/SettlementsScreen';
-import { AnalyticsScreen } from './components/analytics/AnalyticsScreen';
-import { SalesRepsScreen } from './components/sales/SalesRepsScreen';
-import { ExpensesScreen } from './components/expenses/ExpensesScreen';
-import { AdminScreen } from './components/admin/AdminScreen';
-import { GoogleDriveScreen } from './components/drive/GoogleDriveScreen';
 import { ProtectedRoute } from './components/auth/ProtectedRoute';
-import { LegalTab, PrivacyPolicyModal } from './components/legal/PrivacyPolicyModal';
-import { SubscriptionModal } from './components/subscription/SubscriptionModal';
-import { OfflineIndicator } from './components/pwa/OfflineIndicator';
-import { StatutSyncBanners } from './components/pwa/StatutSync';
-import { SyncAlertsScreen } from './components/alerts/SyncAlertsScreen';
+import type { LegalTab } from './components/legal/PrivacyPolicyModal';
 import { applyBrandThemeToDocument, useBrandConfig } from './config/brand.config';
+
+const Header = lazy(() =>
+  import('./components/Header').then((m) => ({ default: m.Header }))
+);
+const Sidebar = lazy(() =>
+  import('./components/Sidebar').then((m) => ({ default: m.Sidebar }))
+);
+const POSScreen = lazy(() =>
+  import('./components/pos/POSScreen').then((m) => ({ default: m.POSScreen }))
+);
+const CommercialScreen = lazy(() =>
+  import('./components/commercial/CommercialScreen').then((m) => ({ default: m.CommercialScreen }))
+);
+const StockScreen = lazy(() =>
+  import('./components/stock/StockScreen').then((m) => ({ default: m.StockScreen }))
+);
+const PurchasesScreen = lazy(() =>
+  import('./components/purchases/PurchasesScreen').then((m) => ({ default: m.PurchasesScreen }))
+);
+const ClientsScreen = lazy(() =>
+  import('./components/clients/ClientsScreen').then((m) => ({ default: m.ClientsScreen }))
+);
+const SettlementsScreen = lazy(() =>
+  import('./components/settlements/SettlementsScreen').then((m) => ({ default: m.SettlementsScreen }))
+);
+const AnalyticsScreen = lazy(() =>
+  import('./components/analytics/AnalyticsScreen').then((m) => ({ default: m.AnalyticsScreen }))
+);
+const SalesRepsScreen = lazy(() =>
+  import('./components/sales/SalesRepsScreen').then((m) => ({ default: m.SalesRepsScreen }))
+);
+const ExpensesScreen = lazy(() =>
+  import('./components/expenses/ExpensesScreen').then((m) => ({ default: m.ExpensesScreen }))
+);
+const AdminScreen = lazy(() =>
+  import('./components/admin/AdminScreen').then((m) => ({ default: m.AdminScreen }))
+);
+const GoogleDriveScreen = lazy(() =>
+  import('./components/drive/GoogleDriveScreen').then((m) => ({ default: m.GoogleDriveScreen }))
+);
+const SyncAlertsScreen = lazy(() =>
+  import('./components/alerts/SyncAlertsScreen').then((m) => ({ default: m.SyncAlertsScreen }))
+);
+const PrivacyPolicyModal = lazy(() =>
+  import('./components/legal/PrivacyPolicyModal').then((m) => ({ default: m.PrivacyPolicyModal }))
+);
+const SubscriptionModal = lazy(() =>
+  import('./components/subscription/SubscriptionModal').then((m) => ({ default: m.SubscriptionModal }))
+);
+const OfflineIndicator = lazy(() =>
+  import('./components/pwa/OfflineIndicator').then((m) => ({ default: m.OfflineIndicator }))
+);
+const StatutSyncBanners = lazy(() =>
+  import('./components/pwa/StatutSync').then((m) => ({ default: m.StatutSyncBanners }))
+);
+
+const ScreenFallback: React.FC = () => (
+  <div className="flex items-center justify-center py-16 text-xs text-slate-400">
+    Chargement du module...
+  </div>
+);
 
 const MainContent: React.FC = () => {
   const {
@@ -51,30 +95,36 @@ const MainContent: React.FC = () => {
   return (
     <div className="min-h-screen flex bg-slate-950 text-slate-100">
       {/* Left Vertical Navigation Sidebar */}
-      <Sidebar />
+      <Suspense fallback={null}>
+        <Sidebar />
+      </Suspense>
 
       {/* Workspace Content Column */}
       <div className="flex-1 min-w-0 flex flex-col">
         {/* Top Context Header */}
-        <Header />
-        <StatutSyncBanners />
+        <Suspense fallback={<div className="h-14 border-b border-white/10 bg-slate-950" />}>
+          <Header />
+          <StatutSyncBanners />
+        </Suspense>
 
         {/* Main Viewport Screen */}
         <main className="flex-1 pb-12">
-          {(activeTab === 'pos' || (isSeller && activeTab !== 'expenses' && activeTab !== 'clients')) && (
-            <POSScreen />
-          )}
-          {activeTab === 'clients' && <ClientsScreen />}
-          {activeTab === 'expenses' && <ExpensesScreen />}
-          {!isSeller && activeTab === 'commercial' && <CommercialScreen />}
-          {!isSeller && activeTab === 'stock' && <StockScreen />}
-          {!isSeller && activeTab === 'purchases' && <PurchasesScreen />}
-          {!isSeller && activeTab === 'settlements' && <SettlementsScreen />}
-          {!isSeller && activeTab === 'analytics' && <AnalyticsScreen />}
-          {!isSeller && activeTab === 'sales_reps' && <SalesRepsScreen />}
-          {!isSeller && activeTab === 'alerts' && <SyncAlertsScreen />}
-          {!isSeller && activeTab === 'drive' && <GoogleDriveScreen />}
-          {!isSeller && activeTab === 'admin' && <AdminScreen />}
+          <Suspense fallback={<ScreenFallback />}>
+            {(activeTab === 'pos' || (isSeller && activeTab !== 'expenses' && activeTab !== 'clients')) && (
+              <POSScreen />
+            )}
+            {activeTab === 'clients' && <ClientsScreen />}
+            {activeTab === 'expenses' && <ExpensesScreen />}
+            {!isSeller && activeTab === 'commercial' && <CommercialScreen />}
+            {!isSeller && activeTab === 'stock' && <StockScreen />}
+            {!isSeller && activeTab === 'purchases' && <PurchasesScreen />}
+            {!isSeller && activeTab === 'settlements' && <SettlementsScreen />}
+            {!isSeller && activeTab === 'analytics' && <AnalyticsScreen />}
+            {!isSeller && activeTab === 'sales_reps' && <SalesRepsScreen />}
+            {!isSeller && activeTab === 'alerts' && <SyncAlertsScreen />}
+            {!isSeller && activeTab === 'drive' && <GoogleDriveScreen />}
+            {!isSeller && activeTab === 'admin' && <AdminScreen />}
+          </Suspense>
         </main>
 
         {/* Clean quiet footer with Privacy & Terms links */}
@@ -115,13 +165,17 @@ const MainContent: React.FC = () => {
         </footer>
       </div>
 
-      <PrivacyPolicyModal
-        isOpen={legalModalTab !== null}
-        initialTab={legalModalTab || 'privacy'}
-        onClose={() => setLegalModalTab(null)}
-      />
-      <SubscriptionModal />
-      <OfflineIndicator />
+      <Suspense fallback={null}>
+        {legalModalTab !== null && (
+          <PrivacyPolicyModal
+            isOpen={true}
+            initialTab={legalModalTab}
+            onClose={() => setLegalModalTab(null)}
+          />
+        )}
+        <SubscriptionModal />
+        <OfflineIndicator />
+      </Suspense>
     </div>
   );
 };

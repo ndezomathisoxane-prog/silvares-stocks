@@ -68,6 +68,14 @@ function isWebCryptoAvailable(): boolean {
 
 function openKeystoreDb(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
+    let settled = false;
+    const timer = window.setTimeout(() => {
+      if (!settled) {
+        settled = true;
+        reject(new Error('Délai dépassé pour IndexedDB.'));
+      }
+    }, 1500);
+
     const request = window.indexedDB.open(KEYSTORE_DB_NAME, 1);
     request.onupgradeneeded = () => {
       const db = request.result;
@@ -75,8 +83,29 @@ function openKeystoreDb(): Promise<IDBDatabase> {
         db.createObjectStore(KEYSTORE_STORE_NAME);
       }
     };
-    request.onsuccess = () => resolve(request.result);
-    request.onerror = () => reject(request.error || new Error('IndexedDB inaccessible.'));
+    request.onsuccess = () => {
+      window.clearTimeout(timer);
+      if (settled) {
+        request.result.close();
+        return;
+      }
+      settled = true;
+      resolve(request.result);
+    };
+    request.onerror = () => {
+      window.clearTimeout(timer);
+      if (!settled) {
+        settled = true;
+        reject(request.error || new Error('IndexedDB inaccessible.'));
+      }
+    };
+    request.onblocked = () => {
+      window.clearTimeout(timer);
+      if (!settled) {
+        settled = true;
+        reject(new Error('IndexedDB bloqué.'));
+      }
+    };
   });
 }
 

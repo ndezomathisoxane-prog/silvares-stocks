@@ -30,6 +30,7 @@ export interface AuthContextType {
   user: AuthUser | null;
   organisation: AuthOrganisation | null;
   isAuthenticated: boolean;
+  isRestoringSession: boolean;
   isLoading: boolean;
   isDemoMode: boolean;
   lastRegistration: RegisterOrganizationPayload | null;
@@ -121,14 +122,16 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         return { ok: false, error: 'Jeton d’authentification invalide reçu du serveur.' };
       }
       if (rememberMe) {
-        await saveRememberedSession({
+        void saveRememberedSession({
           token: response.token,
           user: response.user,
           organisation: response.organisation,
         });
         void configureFirebaseAuthPersistence(true);
       } else {
-        await clearRememberedSession();
+        if (hasRememberedSessionMarker()) {
+          void clearRememberedSession();
+        }
         void configureFirebaseAuthPersistence(false);
       }
       setLastRegistration(null);
@@ -156,14 +159,16 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         return { ok: false, error: 'Jeton d’authentification invalide reçu du serveur.' };
       }
       if (rememberMe) {
-        await saveRememberedSession({
+        void saveRememberedSession({
           token: response.token,
           user: response.user,
           organisation: response.organisation,
         });
         void configureFirebaseAuthPersistence(true);
       } else {
-        await clearRememberedSession();
+        if (hasRememberedSessionMarker()) {
+          void clearRememberedSession();
+        }
         void configureFirebaseAuthPersistence(false);
       }
       setLastRegistration(payload);
@@ -200,11 +205,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       const { user: fbUser } = await googleAccountSignIn(rememberMe);
       const orgId = `ws_${fbUser.uid.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 28)}`;
 
-      try {
-        await ensureUserProfilesInFirestore(fbUser, orgId);
-      } catch (syncErr) {
+      // Synchronise le profil Firestore en arrière-plan sans bloquer l'accès à l'espace
+      void ensureUserProfilesInFirestore(fbUser, orgId).catch((syncErr) => {
         console.warn('Synchronisation profil Firestore différée :', syncErr);
-      }
+      });
 
       const email = (fbUser.email || `${fbUser.uid}@google.user`).toLowerCase();
       const displayName = fbUser.displayName || email.split('@')[0] || 'Administrateur Google';
@@ -248,13 +252,13 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       )}.${encodeB64(`firebase-${authUser.id}`)}`;
 
       if (rememberMe) {
-        await saveRememberedSession({
+        void saveRememberedSession({
           token: sessionToken,
           user: authUser,
           organisation: authOrg,
         });
-      } else {
-        await clearRememberedSession();
+      } else if (hasRememberedSessionMarker()) {
+        void clearRememberedSession();
       }
       setLastRegistration(null);
       setToken(sessionToken);
@@ -279,6 +283,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         user,
         organisation,
         isAuthenticated,
+        isRestoringSession,
         isLoading,
         isDemoMode: DEMO_MODE,
         lastRegistration,

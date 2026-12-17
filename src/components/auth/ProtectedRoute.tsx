@@ -14,9 +14,9 @@ interface ProtectedRouteProps {
  * - Si l'utilisateur est connecté avec un jeton valide, affiche l'application.
  */
 export const ProtectedRoute: React.FC<ProtectedRouteProps> = ({ children }) => {
-  const { isAuthenticated, token, isLoading } = useAuth();
+  const { isAuthenticated, token, isRestoringSession } = useAuth();
 
-  if (isLoading && !isAuthenticated) {
+  if (isRestoringSession && !isAuthenticated) {
     return (
       <div className="min-h-screen bg-slate-950 text-slate-200 flex items-center justify-center p-4">
         <div className="flex items-center gap-2.5 text-sm">

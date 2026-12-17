@@ -42,7 +42,7 @@ function createFirestoreDb() {
     return initializeFirestore(
       firebaseApp,
       {
-        experimentalForceLongPolling: true,
+        experimentalAutoDetectLongPolling: true,
       },
       firebaseConfig.firestoreDatabaseId
     );
@@ -68,17 +68,21 @@ export const db = createFirestoreDb();
 export const auth = createAuthInstance();
 auth.languageCode = 'fr';
 
+let currentPersistenceRememberMe = initialRemembered;
+
 export async function configureFirebaseAuthPersistence(rememberMe: boolean): Promise<void> {
+  if (rememberMe === currentPersistenceRememberMe) {
+    return;
+  }
   try {
     await setPersistence(auth, rememberMe ? browserLocalPersistence : inMemoryPersistence);
+    currentPersistenceRememberMe = rememberMe;
   } catch {
     // Ignore if persistence is restricted by environment
   }
 }
 
-export const authPersistenceReady: Promise<void> = configureFirebaseAuthPersistence(
-  initialRemembered
-);
+export const authPersistenceReady: Promise<void> = Promise.resolve();
 
 // Standard Google Sign-In provider (no restricted Drive scopes)
 export const googleAuthProvider = new GoogleAuthProvider();

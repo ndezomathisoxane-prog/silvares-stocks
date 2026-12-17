@@ -27,25 +27,24 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({
   const [workspaces, setWorkspaces] = useState<FirestoreWorkspaceDoc[]>([]);
   const [firestoreError, setFirestoreError] = useState<string | null>(null);
 
+  const syncedUidRef = React.useRef<string | null>(null);
+
   useEffect(() => {
     let active = true;
-    let unsubscribe: (() => void) | null = null;
-
-    void authPersistenceReady.then(() => {
+    const unsubscribe = onAuthStateChanged(auth, (user) => {
       if (!active) return;
-      unsubscribe = onAuthStateChanged(auth, (user) => {
-        setFirebaseUser(user);
-        setAuthReady(true);
-        if (!user) {
-          setWorkspaces([]);
-          setFirestoreError(null);
-        }
-      });
+      setFirebaseUser(user);
+      setAuthReady(true);
+      if (!user) {
+        syncedUidRef.current = null;
+        setWorkspaces([]);
+        setFirestoreError(null);
+      }
     });
 
     return () => {
       active = false;
-      unsubscribe?.();
+      unsubscribe();
     };
   }, []);
 
@@ -53,9 +52,12 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({
   useEffect(() => {
     if (!authReady || !firebaseUser) return;
 
-    void ensureUserProfilesInFirestore(firebaseUser).catch((err) => {
-      setFirestoreError(err instanceof Error ? err.message : String(err));
-    });
+    if (syncedUidRef.current !== firebaseUser.uid) {
+      syncedUidRef.current = firebaseUser.uid;
+      void ensureUserProfilesInFirestore(firebaseUser).catch((err) => {
+        setFirestoreError(err instanceof Error ? err.message : String(err));
+      });
+    }
 
     const unsubscribe = subscribeToUserWorkspaces(
       firebaseUser.uid,
@@ -73,10 +75,11 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({
 
   const signInWithGoogle = async (): Promise<FirebaseUser> => {
     const { user } = await googleAccountSignIn();
-    try {
-      await ensureUserProfilesInFirestore(user);
-    } catch {
-      // Surface via firestoreError listener without blocking Google authentication
+    if (syncedUidRef.current !== user.uid) {
+      syncedUidRef.current = user.uid;
+      void ensureUserProfilesInFirestore(user).catch((err) => {
+        setFirestoreError(err instanceof Error ? err.message : String(err));
+      });
     }
     return user;
   };

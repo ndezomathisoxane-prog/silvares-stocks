@@ -253,10 +253,48 @@ export function syncWorkspaceUsersInDemoDirectory(
   }>
 ): void {
   if (!DEMO_MODE) return;
-  syncOrganisationInDemoDirectory(organisation);
-  workspaceUsers.forEach((u) => {
-    syncUserInDemoDirectory(organisation, u);
+  const dir = getDemoDirectory();
+  const orgIdx = dir.organisations.findIndex((o) => o.id === organisation.id);
+  if (orgIdx >= 0) {
+    dir.organisations[orgIdx] = { ...dir.organisations[orgIdx], ...organisation };
+  } else {
+    dir.organisations.push(organisation);
+  }
+
+  workspaceUsers.forEach((user) => {
+    const normalizedEmail = user.email.trim().toLowerCase();
+    const existingIdx = dir.accounts.findIndex(
+      (a) => a.id === user.id || a.email.toLowerCase() === normalizedEmail
+    );
+    const existing = existingIdx >= 0 ? dir.accounts[existingIdx] : undefined;
+    const fallbackUsername =
+      sanitizeUsername(normalizedEmail.split('@')[0]) || `user.${user.id.slice(-4)}`;
+    const resolvedUsername =
+      sanitizeUsername(user.username || '') || existing?.username || fallbackUsername;
+
+    const resolvedHash = user.passwordHash || existing?.passwordHash;
+    const resolvedLegacyPassword = resolvedHash ? undefined : existing?.password;
+
+    const record: DemoAccountRecord = {
+      id: user.id,
+      nom: user.name.trim(),
+      email: normalizedEmail,
+      username: resolvedUsername,
+      passwordHash: resolvedHash,
+      ...(resolvedLegacyPassword ? { password: resolvedLegacyPassword } : {}),
+      role: mapAppRoleToAuthRole(user.role),
+      isActive: user.isActive,
+      organisationId: organisation.id,
+      telephone: user.phone,
+    };
+    if (existingIdx >= 0) {
+      dir.accounts[existingIdx] = record;
+    } else {
+      dir.accounts.push(record);
+    }
   });
+
+  saveDemoDirectory(dir);
 }
 
 export function removeUserFromDemoDirectory(userId: string): void {
@@ -264,10 +302,6 @@ export function removeUserFromDemoDirectory(userId: string): void {
   const dir = getDemoDirectory();
   dir.accounts = dir.accounts.filter((a) => a.id !== userId);
   saveDemoDirectory(dir);
-}
-
-function delay(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
 async function parseErrorMessage(response: Response, fallback: string): Promise<string> {
@@ -281,7 +315,6 @@ async function parseErrorMessage(response: Response, fallback: string): Promise<
 
 export async function loginRequest(payload: LoginPayload): Promise<AuthApiResponse> {
   if (DEMO_MODE) {
-    await delay(450);
     const identifier = payload.email.trim().toLowerCase();
     const pwd = payload.password;
 
@@ -385,7 +418,6 @@ export async function registerOrganizationRequest(
   payload: RegisterOrganizationPayload
 ): Promise<AuthApiResponse> {
   if (DEMO_MODE) {
-    await delay(550);
     const dir = getDemoDirectory();
     const normalizedEmail = payload.admin.email.trim().toLowerCase();
 
@@ -464,7 +496,6 @@ export async function forgotPasswordRequest(
   payload: ForgotPasswordPayload
 ): Promise<{ ok: boolean; message: string }> {
   if (DEMO_MODE) {
-    await delay(450);
     const normalized = payload.email.trim().toLowerCase();
     if (!normalized) {
       throw new Error('Veuillez saisir votre adresse e-mail.');

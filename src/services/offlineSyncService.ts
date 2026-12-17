@@ -554,49 +554,39 @@ async function runDownwardSyncLocked(params: {
   const syncStartedIso = new Date().toISOString();
 
   try {
-    progressPercent = 20;
-    progressLabel = 'Téléchargement des produits & stocks...';
+    progressPercent = 25;
+    progressLabel = 'Téléchargement des données serveur...';
     emitRuntimeState();
-    const rawProducts = await fetchUpdatedSubcollectionPaginated({
-      uid: ownerId,
-      workspaceId,
-      subcollection: 'products',
-      sinceIso: effectiveSince,
-      pageSize: 500,
-    });
-
-    progressPercent = 45;
-    progressLabel = 'Téléchargement des clients...';
-    emitRuntimeState();
-    const rawCustomers = await fetchUpdatedSubcollectionPaginated({
-      uid: ownerId,
-      workspaceId,
-      subcollection: 'customers',
-      sinceIso: effectiveSince,
-      pageSize: 500,
-    });
-
-    progressPercent = 65;
-    progressLabel = 'Téléchargement des catégories...';
-    emitRuntimeState();
-    const rawCategories = await fetchUpdatedSubcollectionPaginated({
-      uid: ownerId,
-      workspaceId,
-      subcollection: 'categories',
-      sinceIso: effectiveSince,
-      pageSize: 500,
-    });
-
-    progressPercent = 80;
-    progressLabel = 'Téléchargement des alertes de synchronisation...';
-    emitRuntimeState();
-    const rawAlerts = await fetchUpdatedSubcollectionPaginated({
-      uid: ownerId,
-      workspaceId,
-      subcollection: 'alertes_sync',
-      sinceIso: effectiveSince,
-      pageSize: 500,
-    });
+    const [rawProducts, rawCustomers, rawCategories, rawAlerts] = await Promise.all([
+      fetchUpdatedSubcollectionPaginated({
+        uid: ownerId,
+        workspaceId,
+        subcollection: 'products',
+        sinceIso: effectiveSince,
+        pageSize: 500,
+      }),
+      fetchUpdatedSubcollectionPaginated({
+        uid: ownerId,
+        workspaceId,
+        subcollection: 'customers',
+        sinceIso: effectiveSince,
+        pageSize: 500,
+      }),
+      fetchUpdatedSubcollectionPaginated({
+        uid: ownerId,
+        workspaceId,
+        subcollection: 'categories',
+        sinceIso: effectiveSince,
+        pageSize: 500,
+      }),
+      fetchUpdatedSubcollectionPaginated({
+        uid: ownerId,
+        workspaceId,
+        subcollection: 'alertes_sync',
+        sinceIso: effectiveSince,
+        pageSize: 500,
+      }),
+    ]);
 
     const batch: DownwardSyncBatch = {
       products: rawProducts.map((d) => {

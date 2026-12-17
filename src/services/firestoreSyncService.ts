@@ -128,79 +128,100 @@ export async function ensureUserProfilesInFirestore(
   const publicPath = `users/${uid}`;
   const privatePath = `users/${uid}/private/info`;
 
-  try {
-    const publicRef = doc(db, 'users', uid);
-    const publicSnap = await getDoc(publicRef);
+  const safeDisplayName = clampString(
+    user.displayName || user.email?.split('@')[0],
+    120,
+    'Utilisateur'
+  );
+  const safeWorkspace = activeWorkspaceId
+    ? sanitizeFirestoreId(activeWorkspaceId, 'ws')
+    : undefined;
+  const safeEmail = clampString(user.email, 180, 'utilisateur@domaine.com');
 
-    const safeDisplayName = clampString(
-      user.displayName || user.email?.split('@')[0],
-      120,
-      'Utilisateur'
-    );
-    const safeWorkspace = activeWorkspaceId
-      ? sanitizeFirestoreId(activeWorkspaceId, 'ws')
-      : undefined;
+  const syncPublic = async () => {
+    try {
+      const publicRef = doc(db, 'users', uid);
+      const publicSnap = await getDoc(publicRef);
 
-    if (!publicSnap.exists()) {
-      const payload: Record<string, unknown> = {
-        uid,
-        displayName: safeDisplayName,
-        role: 'user',
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      };
-      if (safeWorkspace) payload.activeWorkspaceId = safeWorkspace;
-      await setDoc(publicRef, payload);
-    } else {
-      const existingData = publicSnap.data();
-      const updatePayload: Record<string, unknown> = {
-        uid,
-        displayName: safeDisplayName,
-        role: existingData.role || 'user',
-        createdAt: existingData.createdAt || serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      };
-      if (safeWorkspace || existingData.activeWorkspaceId) {
-        updatePayload.activeWorkspaceId = safeWorkspace || existingData.activeWorkspaceId;
+      if (!publicSnap.exists()) {
+        const payload: Record<string, unknown> = {
+          uid,
+          displayName: safeDisplayName,
+          role: 'user',
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        };
+        if (safeWorkspace) payload.activeWorkspaceId = safeWorkspace;
+        await setDoc(publicRef, payload);
+      } else {
+        const existingData = publicSnap.data();
+        const nextWorkspace = safeWorkspace || existingData.activeWorkspaceId;
+        const needsUpdate =
+          existingData.displayName !== safeDisplayName ||
+          (nextWorkspace && existingData.activeWorkspaceId !== nextWorkspace);
+        if (!needsUpdate) return;
+
+        const updatePayload: Record<string, unknown> = {
+          uid,
+          displayName: safeDisplayName,
+          role: existingData.role || 'user',
+          createdAt: existingData.createdAt || serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        };
+        if (nextWorkspace) {
+          updatePayload.activeWorkspaceId = nextWorkspace;
+        }
+        await setDoc(publicRef, updatePayload);
       }
-      await setDoc(publicRef, updatePayload);
+    } catch (error) {
+      handleFirestoreError(error, OperationType.WRITE, publicPath);
     }
-  } catch (error) {
-    handleFirestoreError(error, OperationType.WRITE, publicPath);
-  }
+  };
 
-  try {
-    const privateRef = doc(db, 'users', uid, 'private', 'info');
-    const privateSnap = await getDoc(privateRef);
-    const safeEmail = clampString(user.email, 180, 'utilisateur@domaine.com');
+  const syncPrivate = async () => {
+    try {
+      const privateRef = doc(db, 'users', uid, 'private', 'info');
+      const privateSnap = await getDoc(privateRef);
 
-    if (!privateSnap.exists()) {
-      const payload: Record<string, unknown> = {
-        uid,
-        email: safeEmail,
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      };
-      if (user.phoneNumber) {
-        payload.phone = clampString(user.phoneNumber, 40);
+      if (!privateSnap.exists()) {
+        const payload: Record<string, unknown> = {
+          uid,
+          email: safeEmail,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        };
+        if (user.phoneNumber) {
+          payload.phone = clampString(user.phoneNumber, 40);
+        }
+        await setDoc(privateRef, payload);
+      } else {
+        const existingPii = privateSnap.data();
+        const nextPhone =
+          user.phoneNumber || existingPii.phone
+            ? clampString(user.phoneNumber || existingPii.phone, 40)
+            : undefined;
+        const needsUpdate =
+          existingPii.email !== safeEmail ||
+          (nextPhone !== undefined && existingPii.phone !== nextPhone);
+        if (!needsUpdate) return;
+
+        const updatePayload: Record<string, unknown> = {
+          uid,
+          email: safeEmail,
+          createdAt: existingPii.createdAt || serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        };
+        if (nextPhone) {
+          updatePayload.phone = nextPhone;
+        }
+        await setDoc(privateRef, updatePayload);
       }
-      await setDoc(privateRef, payload);
-    } else {
-      const existingPii = privateSnap.data();
-      const updatePayload: Record<string, unknown> = {
-        uid,
-        email: safeEmail,
-        createdAt: existingPii.createdAt || serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      };
-      if (user.phoneNumber || existingPii.phone) {
-        updatePayload.phone = clampString(user.phoneNumber || existingPii.phone, 40);
-      }
-      await setDoc(privateRef, updatePayload);
+    } catch (error) {
+      handleFirestoreError(error, OperationType.WRITE, privatePath);
     }
-  } catch (error) {
-    handleFirestoreError(error, OperationType.WRITE, privatePath);
-  }
+  };
+
+  await Promise.all([syncPublic(), syncPrivate()]);
 }
 
 export async function upsertWorkspaceInFirestore(
