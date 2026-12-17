@@ -321,6 +321,10 @@ export interface InventoryItemChange {
   delta: number;
   unitCost: number;
   financialImpact: number;
+  previousPurchasePrice?: number;
+  newPurchasePrice?: number;
+  previousSellingPrice?: number;
+  newSellingPrice?: number;
   reason: string;
 }
 
@@ -333,6 +337,10 @@ export interface InventoryModificationItem {
   newCounted: number;
   deltaAdjustment: number;
   financialImpact: number;
+  previousPurchasePrice?: number;
+  newPurchasePrice?: number;
+  previousSellingPrice?: number;
+  newSellingPrice?: number;
 }
 
 export interface InventoryModificationEntry {
@@ -356,6 +364,7 @@ export interface InventorySession {
   notes?: string;
   totalProductsChecked: number;
   modifiedCount: number;
+  priceModifiedCount?: number;
   totalTheoreticalUnits: number;
   totalCountedUnits: number;
   netUnitVariance: number;
@@ -363,6 +372,7 @@ export interface InventorySession {
   changes: InventoryItemChange[];
   countedSnapshot?: Record<string, number>;
   theoreticalSnapshot?: Record<string, number>;
+  priceSnapshot?: Record<string, { purchasePrice: number; sellingPrice: number }>;
   lastModifiedAt?: string;
   lastModifiedBy?: string;
   modificationHistory?: InventoryModificationEntry[];

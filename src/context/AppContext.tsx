@@ -214,11 +214,13 @@ interface AppContextType {
   recordInventorySession: (data: {
     boutiqueId: string;
     countedMap: Record<string, number>;
+    priceMap?: Record<string, { purchasePrice: number; sellingPrice: number }>;
     notes?: string;
   }) => InventorySession | null;
   updateInventorySession: (data: {
     sessionId: string;
     countedMap: Record<string, number>;
+    priceMap?: Record<string, { purchasePrice: number; sellingPrice: number }>;
     notes?: string;
     modificationReason?: string;
   }) => InventorySession | null;
@@ -2343,10 +2345,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return { ok: true, movements: newMovements };
   };
 
-  // Physical inventory session with full modification history
+  // Physical inventory session with full modification history & optional price regularization
   const recordInventorySession = (data: {
     boutiqueId: string;
     countedMap: Record<string, number>;
+    priceMap?: Record<string, { purchasePrice: number; sellingPrice: number }>;
     notes?: string;
   }): InventorySession | null => {
     if (!subscription.consumeOperation('INVENTORY_COUNT')) {
@@ -2363,28 +2366,68 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     let totalCountedUnits = 0;
     let netUnitVariance = 0;
     let netFinancialImpact = 0;
+    let priceModifiedCount = 0;
 
     const changes: InventoryItemChange[] = [];
     const newMovements: StockMovement[] = [];
     const countedSnapshot: Record<string, number> = {};
     const theoreticalSnapshot: Record<string, number> = {};
+    const priceSnapshot: Record<string, { purchasePrice: number; sellingPrice: number }> = {};
+    const priceAuditLogs: Omit<AuditLogEntry, 'id' | 'timestamp' | 'actorId' | 'actorName' | 'actorRole'>[] = [];
 
     products.forEach((p, idx) => {
       const theo = getProductStockInBoutique(p.id, data.boutiqueId);
       const counted = Math.max(0, data.countedMap[p.id] ?? theo);
       const delta = counted - theo;
-      const financialImpact = delta * p.purchasePrice;
+
+      const submittedPrice = data.priceMap?.[p.id];
+      const nextPurchasePrice = submittedPrice
+        ? Math.max(0, Math.round(submittedPrice.purchasePrice))
+        : p.purchasePrice;
+      const nextSellingPrice = submittedPrice
+        ? Math.max(0, Math.round(submittedPrice.sellingPrice))
+        : p.sellingPrice;
+      const purchaseChanged = nextPurchasePrice !== p.purchasePrice;
+      const sellingChanged = nextSellingPrice !== p.sellingPrice;
+      const priceChanged = purchaseChanged || sellingChanged;
+
+      const financialImpact = delta * nextPurchasePrice;
 
       countedSnapshot[p.id] = counted;
       theoreticalSnapshot[p.id] = theo;
+      priceSnapshot[p.id] = {
+        purchasePrice: nextPurchasePrice,
+        sellingPrice: nextSellingPrice,
+      };
 
       totalTheoreticalUnits += theo;
       totalCountedUnits += counted;
       netUnitVariance += delta;
       netFinancialImpact += financialImpact;
 
-      if (delta !== 0) {
-        const reason = `Régularisation inventaire physique (${delta > 0 ? `+${delta}` : delta} ${p.unit})`;
+      if (priceChanged) {
+        priceModifiedCount++;
+      }
+
+      if (delta !== 0 || priceChanged) {
+        const reasonParts: string[] = [];
+        if (delta !== 0) {
+          reasonParts.push(
+            `Régularisation inventaire physique (${delta > 0 ? `+${delta}` : delta} ${p.unit})`
+          );
+        }
+        if (priceChanged) {
+          const priceDetails: string[] = [];
+          if (purchaseChanged) {
+            priceDetails.push(`PA ${formatMoney(p.purchasePrice)} → ${formatMoney(nextPurchasePrice)}`);
+          }
+          if (sellingChanged) {
+            priceDetails.push(`PV ${formatMoney(p.sellingPrice)} → ${formatMoney(nextSellingPrice)}`);
+          }
+          reasonParts.push(`Prix mis à jour (${priceDetails.join(' · ')})`);
+        }
+        const reason = reasonParts.join(' · ');
+
         changes.push({
           productId: p.id,
           productName: p.name,
@@ -2394,30 +2437,56 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           previousQuantity: theo,
           countedQuantity: counted,
           delta,
-          unitCost: p.purchasePrice,
+          unitCost: nextPurchasePrice,
           financialImpact,
+          ...(priceChanged
+            ? {
+                previousPurchasePrice: p.purchasePrice,
+                newPurchasePrice: nextPurchasePrice,
+                previousSellingPrice: p.sellingPrice,
+                newSellingPrice: nextSellingPrice,
+              }
+            : {}),
           reason,
         });
 
-        newMovements.push({
-          id: `mov-inv-${Date.now()}-${idx}`,
-          productId: p.id,
-          productName: p.name,
-          productReference: p.reference,
-          sku: p.sku,
-          boutiqueId: data.boutiqueId,
-          boutiqueName,
-          direction: delta >= 0 ? 'ENTREE' : 'SORTIE',
-          type: 'AJUSTEMENT_INVENTAIRE',
-          quantity: delta,
-          previousStock: theo,
-          newStock: counted,
-          unitCost: p.purchasePrice,
-          date: nowIso,
-          reference,
-          reason: data.notes?.trim() ? `${reason} · ${data.notes.trim()}` : reason,
-          userName: currentUser.name,
-        });
+        if (delta !== 0) {
+          newMovements.push({
+            id: `mov-inv-${Date.now()}-${idx}`,
+            productId: p.id,
+            productName: p.name,
+            productReference: p.reference,
+            sku: p.sku,
+            boutiqueId: data.boutiqueId,
+            boutiqueName,
+            direction: delta >= 0 ? 'ENTREE' : 'SORTIE',
+            type: 'AJUSTEMENT_INVENTAIRE',
+            quantity: delta,
+            previousStock: theo,
+            newStock: counted,
+            unitCost: nextPurchasePrice,
+            date: nowIso,
+            reference,
+            reason: data.notes?.trim() ? `${reason} · ${data.notes.trim()}` : reason,
+            userName: currentUser.name,
+          });
+        }
+
+        if (priceChanged) {
+          const refTag = p.reference || p.sku;
+          priceAuditLogs.push({
+            actionType: 'PRICE_CHANGE',
+            severity: nextSellingPrice < p.sellingPrice ? 'CRITICAL' : 'WARNING',
+            targetLabel: `[${refTag}] ${p.name}`,
+            summary: `Modification tarifaire lors de l'inventaire ${reference} sur ${p.name}`,
+            boutiqueId: data.boutiqueId,
+            boutiqueName,
+            beforeValue: `PA ${formatMoney(p.purchasePrice)} · PV ${formatMoney(p.sellingPrice)}`,
+            afterValue: `PA ${formatMoney(nextPurchasePrice)} · PV ${formatMoney(nextSellingPrice)}`,
+            financialImpact: nextSellingPrice - p.sellingPrice,
+            reason: data.notes?.trim() || `Régularisation ${reference}`,
+          });
+        }
       }
     });
 
@@ -2426,18 +2495,28 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         prev.map((p) => {
           const change = changes.find((c) => c.productId === p.id);
           if (!change) return p;
-          const hasBoutique = p.stocks.some((s) => s.boutiqueId === data.boutiqueId);
-          const newStocks = hasBoutique
-            ? p.stocks.map((s) =>
-                s.boutiqueId === data.boutiqueId
-                  ? { ...s, quantity: change.countedQuantity }
-                  : s
-              )
-            : [...p.stocks, { boutiqueId: data.boutiqueId, quantity: change.countedQuantity }];
-          return { ...p, stocks: newStocks };
+          let nextStocks = p.stocks;
+          if (change.delta !== 0) {
+            const hasBoutique = p.stocks.some((s) => s.boutiqueId === data.boutiqueId);
+            nextStocks = hasBoutique
+              ? p.stocks.map((s) =>
+                  s.boutiqueId === data.boutiqueId
+                    ? { ...s, quantity: change.countedQuantity }
+                    : s
+                )
+              : [...p.stocks, { boutiqueId: data.boutiqueId, quantity: change.countedQuantity }];
+          }
+          return {
+            ...p,
+            purchasePrice: change.newPurchasePrice ?? p.purchasePrice,
+            sellingPrice: change.newSellingPrice ?? p.sellingPrice,
+            stocks: nextStocks,
+          };
         })
       );
-      setStockMovements((prev) => [...newMovements, ...prev]);
+      if (newMovements.length > 0) {
+        setStockMovements((prev) => [...newMovements, ...prev]);
+      }
     }
 
     const session: InventorySession = {
@@ -2450,6 +2529,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       notes: data.notes?.trim() || undefined,
       totalProductsChecked: products.length,
       modifiedCount: changes.length,
+      priceModifiedCount,
       totalTheoreticalUnits,
       totalCountedUnits,
       netUnitVariance,
@@ -2457,6 +2537,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       changes,
       countedSnapshot,
       theoreticalSnapshot,
+      priceSnapshot,
     };
 
     setInventoryHistory((prev) => [session, ...prev]);
@@ -2465,7 +2546,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         actionType: 'INVENTORY_REGULARIZATION',
         severity: changes.length > 0 ? 'WARNING' : 'INFO',
         targetLabel: reference,
-        summary: `Régularisation d'inventaire physique (${changes.length} produit(s) ajusté(s))`,
+        summary: `Régularisation d'inventaire physique (${changes.length} produit(s) ajusté(s)${
+          priceModifiedCount > 0 ? `, dont ${priceModifiedCount} tarif(s) mis à jour` : ''
+        })`,
         boutiqueId: data.boutiqueId,
         boutiqueName,
         beforeValue: `${totalTheoreticalUnits} u. théoriques`,
@@ -2473,14 +2556,16 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         financialImpact: netFinancialImpact,
         reason: data.notes?.trim() || undefined,
       },
+      ...priceAuditLogs,
     ]);
     return session;
   };
 
-  // Modify/rectify an already regularized inventory session and adjust stock by the incremental difference
+  // Modify/rectify an already regularized inventory session and adjust stock/prices by the incremental difference
   const updateInventorySession = (data: {
     sessionId: string;
     countedMap: Record<string, number>;
+    priceMap?: Record<string, { purchasePrice: number; sellingPrice: number }>;
     notes?: string;
     modificationReason?: string;
   }): InventorySession | null => {
@@ -2496,14 +2581,18 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     let totalCountedUnits = 0;
     let netUnitVariance = 0;
     let netFinancialImpact = 0;
+    let priceModifiedCount = 0;
 
     const updatedChanges: InventoryItemChange[] = [];
     const newMovements: StockMovement[] = [];
     const modChanges: InventoryModificationItem[] = [];
     const stockUpdates = new Map<string, number>();
+    const priceUpdates = new Map<string, { purchasePrice: number; sellingPrice: number }>();
     const countedSnapshot: Record<string, number> = {};
     const theoreticalSnapshot: Record<string, number> = {};
+    const priceSnapshot: Record<string, { purchasePrice: number; sellingPrice: number }> = {};
     const seenProductIds = new Set<string>();
+    const priceAuditLogs: Omit<AuditLogEntry, 'id' | 'timestamp' | 'actorId' | 'actorName' | 'actorRole'>[] = [];
 
     products.forEach((p, idx) => {
       seenProductIds.add(p.id);
@@ -2527,20 +2616,65 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       const newCounted = Math.max(0, data.countedMap[p.id] ?? oldCounted);
       const rectificationDelta = newCounted - oldCounted;
       const totalDelta = newCounted - baselineTheo;
-      const totalFinancialImpact = totalDelta * p.purchasePrice;
+
+      const submittedPrice = data.priceMap?.[p.id];
+      const nextPurchasePrice = submittedPrice
+        ? Math.max(0, Math.round(submittedPrice.purchasePrice))
+        : p.purchasePrice;
+      const nextSellingPrice = submittedPrice
+        ? Math.max(0, Math.round(submittedPrice.sellingPrice))
+        : p.sellingPrice;
+
+      const purchaseChangedNow = nextPurchasePrice !== p.purchasePrice;
+      const sellingChangedNow = nextSellingPrice !== p.sellingPrice;
+      const priceChangedNow = purchaseChangedNow || sellingChangedNow;
+
+      const baselinePurchase = oldChange?.previousPurchasePrice ?? p.purchasePrice;
+      const baselineSelling = oldChange?.previousSellingPrice ?? p.sellingPrice;
+      const priceChangedFromBaseline =
+        nextPurchasePrice !== baselinePurchase || nextSellingPrice !== baselineSelling;
+
+      const totalFinancialImpact = totalDelta * nextPurchasePrice;
 
       countedSnapshot[p.id] = newCounted;
       theoreticalSnapshot[p.id] = baselineTheo;
+      priceSnapshot[p.id] = {
+        purchasePrice: nextPurchasePrice,
+        sellingPrice: nextSellingPrice,
+      };
 
       totalTheoreticalUnits += baselineTheo;
       totalCountedUnits += newCounted;
       netUnitVariance += totalDelta;
       netFinancialImpact += totalFinancialImpact;
 
-      if (totalDelta !== 0) {
-        const baseReason = `Régularisation inventaire physique (${totalDelta > 0 ? `+${totalDelta}` : totalDelta} ${p.unit})`;
+      if (priceChangedFromBaseline) {
+        priceModifiedCount++;
+      }
+
+      if (totalDelta !== 0 || priceChangedFromBaseline) {
+        const reasonParts: string[] = [];
+        if (totalDelta !== 0) {
+          reasonParts.push(
+            `Régularisation inventaire physique (${totalDelta > 0 ? `+${totalDelta}` : totalDelta} ${p.unit})`
+          );
+        }
+        if (priceChangedFromBaseline) {
+          const priceDetails: string[] = [];
+          if (nextPurchasePrice !== baselinePurchase) {
+            priceDetails.push(`PA ${formatMoney(baselinePurchase)} → ${formatMoney(nextPurchasePrice)}`);
+          }
+          if (nextSellingPrice !== baselineSelling) {
+            priceDetails.push(`PV ${formatMoney(baselineSelling)} → ${formatMoney(nextSellingPrice)}`);
+          }
+          reasonParts.push(`Prix mis à jour (${priceDetails.join(' · ')})`);
+        }
+        const baseReason = reasonParts.join(' · ');
         const wasRectified =
-          rectificationDelta !== 0 || Boolean(oldChange?.reason.includes('Rectifié'));
+          rectificationDelta !== 0 ||
+          priceChangedNow ||
+          Boolean(oldChange?.reason.includes('Rectifié'));
+
         updatedChanges.push({
           productId: p.id,
           productName: p.name,
@@ -2550,16 +2684,47 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           previousQuantity: baselineTheo,
           countedQuantity: newCounted,
           delta: totalDelta,
-          unitCost: p.purchasePrice,
+          unitCost: nextPurchasePrice,
           financialImpact: totalFinancialImpact,
+          ...(priceChangedFromBaseline
+            ? {
+                previousPurchasePrice: baselinePurchase,
+                newPurchasePrice: nextPurchasePrice,
+                previousSellingPrice: baselineSelling,
+                newSellingPrice: nextSellingPrice,
+              }
+            : {}),
           reason: wasRectified ? `${baseReason} · Rectifié` : baseReason,
         });
       }
 
-      if (rectificationDelta !== 0) {
-        const nextStock = Math.max(0, currentStock + rectificationDelta);
-        const appliedDelta = nextStock - currentStock;
-        stockUpdates.set(p.id, nextStock);
+      if (rectificationDelta !== 0 || priceChangedNow) {
+        let appliedDelta = 0;
+        if (rectificationDelta !== 0) {
+          const nextStock = Math.max(0, currentStock + rectificationDelta);
+          appliedDelta = nextStock - currentStock;
+          stockUpdates.set(p.id, nextStock);
+        }
+
+        if (priceChangedNow) {
+          priceUpdates.set(p.id, {
+            purchasePrice: nextPurchasePrice,
+            sellingPrice: nextSellingPrice,
+          });
+          const refTag = p.reference || p.sku;
+          priceAuditLogs.push({
+            actionType: 'PRICE_CHANGE',
+            severity: nextSellingPrice < p.sellingPrice ? 'CRITICAL' : 'WARNING',
+            targetLabel: `[${refTag}] ${p.name}`,
+            summary: `Modification tarifaire (rectification ${existing.reference}) sur ${p.name}`,
+            boutiqueId,
+            boutiqueName,
+            beforeValue: `PA ${formatMoney(p.purchasePrice)} · PV ${formatMoney(p.sellingPrice)}`,
+            afterValue: `PA ${formatMoney(nextPurchasePrice)} · PV ${formatMoney(nextSellingPrice)}`,
+            financialImpact: nextSellingPrice - p.sellingPrice,
+            reason: data.modificationReason?.trim() || data.notes?.trim() || `Rectification ${existing.reference}`,
+          });
+        }
 
         modChanges.push({
           productId: p.id,
@@ -2569,7 +2734,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           previousCounted: oldCounted,
           newCounted,
           deltaAdjustment: appliedDelta,
-          financialImpact: appliedDelta * p.purchasePrice,
+          financialImpact: appliedDelta * nextPurchasePrice,
+          ...(priceChangedNow
+            ? {
+                previousPurchasePrice: p.purchasePrice,
+                newPurchasePrice: nextPurchasePrice,
+                previousSellingPrice: p.sellingPrice,
+                newSellingPrice: nextSellingPrice,
+              }
+            : {}),
         });
 
         if (appliedDelta !== 0) {
@@ -2588,8 +2761,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             type: 'AJUSTEMENT_INVENTAIRE',
             quantity: appliedDelta,
             previousStock: currentStock,
-            newStock: nextStock,
-            unitCost: p.purchasePrice,
+            newStock: Math.max(0, currentStock + rectificationDelta),
+            unitCost: nextPurchasePrice,
             date: nowIso,
             reference: `${existing.reference}-MOD`,
             reason: `Modification après régularisation (${existing.reference}) : ${oldCounted} → ${newCounted} ${p.unit}${reasonDetail}`,
@@ -2607,20 +2780,36 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       totalCountedUnits += oldC.countedQuantity;
       netUnitVariance += oldC.delta;
       netFinancialImpact += oldC.financialImpact;
+      if (oldC.newPurchasePrice !== undefined || oldC.newSellingPrice !== undefined) {
+        priceModifiedCount++;
+      }
     });
 
-    if (stockUpdates.size > 0) {
+    if (stockUpdates.size > 0 || priceUpdates.size > 0) {
       setProducts((prev) =>
         prev.map((p) => {
-          if (!stockUpdates.has(p.id)) return p;
-          const nextQty = stockUpdates.get(p.id)!;
-          const hasBoutique = p.stocks.some((s) => s.boutiqueId === boutiqueId);
-          const newStocks = hasBoutique
-            ? p.stocks.map((s) =>
-                s.boutiqueId === boutiqueId ? { ...s, quantity: nextQty } : s
-              )
-            : [...p.stocks, { boutiqueId, quantity: nextQty }];
-          return { ...p, stocks: newStocks };
+          const hasStockUpdate = stockUpdates.has(p.id);
+          const hasPriceUpdate = priceUpdates.has(p.id);
+          if (!hasStockUpdate && !hasPriceUpdate) return p;
+
+          let nextStocks = p.stocks;
+          if (hasStockUpdate) {
+            const nextQty = stockUpdates.get(p.id)!;
+            const hasBoutique = p.stocks.some((s) => s.boutiqueId === boutiqueId);
+            nextStocks = hasBoutique
+              ? p.stocks.map((s) =>
+                  s.boutiqueId === boutiqueId ? { ...s, quantity: nextQty } : s
+                )
+              : [...p.stocks, { boutiqueId, quantity: nextQty }];
+          }
+
+          const nextPrices = priceUpdates.get(p.id);
+          return {
+            ...p,
+            purchasePrice: nextPrices ? nextPrices.purchasePrice : p.purchasePrice,
+            sellingPrice: nextPrices ? nextPrices.sellingPrice : p.sellingPrice,
+            stocks: nextStocks,
+          };
         })
       );
     }
@@ -2653,6 +2842,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       notes: normalizedNotes,
       totalProductsChecked: Math.max(products.length, existing.totalProductsChecked),
       modifiedCount: updatedChanges.length,
+      priceModifiedCount,
       totalTheoreticalUnits,
       totalCountedUnits,
       netUnitVariance,
@@ -2660,6 +2850,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       changes: updatedChanges,
       countedSnapshot,
       theoreticalSnapshot,
+      priceSnapshot,
       lastModifiedAt: nowIso,
       lastModifiedBy: currentUser.name,
       modificationHistory: nextModificationHistory,
@@ -2684,6 +2875,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           financialImpact: netRectVal,
           reason: data.modificationReason?.trim() || data.notes?.trim() || undefined,
         },
+        ...priceAuditLogs,
       ]);
     }
     return updatedSession;

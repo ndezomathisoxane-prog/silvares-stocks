@@ -77,10 +77,25 @@ export const InventoryCountModal: React.FC<InventoryCountModalProps> = ({
     return map;
   };
 
+  const buildPriceMapFromCatalog = () => {
+    const map: { [productId: string]: { purchasePrice: number; sellingPrice: number } } = {};
+    products.forEach((p) => {
+      map[p.id] = {
+        purchasePrice: p.purchasePrice,
+        sellingPrice: p.sellingPrice,
+      };
+    });
+    return map;
+  };
+
   // Map of counted stock: productId -> countedQty
   const [countedMap, setCountedMap] = useState<{ [productId: string]: number }>(() =>
     buildCountedMapForSession(editingSession, activeBoutiqueId)
   );
+  // Map of unit prices: productId -> { purchasePrice, sellingPrice }
+  const [priceMap, setPriceMap] = useState<{
+    [productId: string]: { purchasePrice: number; sellingPrice: number };
+  }>(() => buildPriceMapFromCatalog());
 
   const handleBoutiqueChange = (bId: string) => {
     if (activeEditSession) return;
@@ -95,12 +110,35 @@ export const InventoryCountModal: React.FC<InventoryCountModalProps> = ({
     }));
   };
 
+  const handlePriceChange = (
+    productId: string,
+    field: 'purchasePrice' | 'sellingPrice',
+    val: number
+  ) => {
+    const product = products.find((item) => item.id === productId);
+    const safeVal = Number.isFinite(val) ? Math.max(0, Math.round(val)) : 0;
+    setPriceMap((prev) => {
+      const current = prev[productId] || {
+        purchasePrice: product?.purchasePrice ?? 0,
+        sellingPrice: product?.sellingPrice ?? 0,
+      };
+      return {
+        ...prev,
+        [productId]: {
+          ...current,
+          [field]: safeVal,
+        },
+      };
+    });
+  };
+
   const handleEnterEditMode = (session: InventorySession) => {
     setActiveEditSession(session);
     setActiveBoutiqueId(session.boutiqueId);
     setSessionNotes(session.notes || '');
     setModificationReason('');
     setCountedMap(buildCountedMapForSession(session, session.boutiqueId));
+    setPriceMap(buildPriceMapFromCatalog());
     setCompletedSession(null);
   };
 
@@ -115,6 +153,7 @@ export const InventoryCountModal: React.FC<InventoryCountModalProps> = ({
   let itemsWithVarianceCount = 0;
   let itemsRectifiedCount = 0;
   let totalRectificationFinancial = 0;
+  let pricesModifiedCount = 0;
 
   products.forEach((p) => {
     const theo = activeEditSession
@@ -127,13 +166,22 @@ export const InventoryCountModal: React.FC<InventoryCountModalProps> = ({
     const diff = counted - theo;
     const rectDiff = counted - oldCounted;
 
+    const currentPrices = priceMap[p.id] || {
+      purchasePrice: p.purchasePrice,
+      sellingPrice: p.sellingPrice,
+    };
+    const isPriceModified =
+      currentPrices.purchasePrice !== p.purchasePrice ||
+      currentPrices.sellingPrice !== p.sellingPrice;
+
     totalTheoreticalUnits += theo;
     totalCountedUnits += counted;
-    totalNetFinancialVariance += diff * p.purchasePrice;
-    totalRectificationFinancial += rectDiff * p.purchasePrice;
+    totalNetFinancialVariance += diff * currentPrices.purchasePrice;
+    totalRectificationFinancial += rectDiff * currentPrices.purchasePrice;
 
     if (diff !== 0) itemsWithVarianceCount++;
     if (rectDiff !== 0) itemsRectifiedCount++;
+    if (isPriceModified) pricesModifiedCount++;
   });
 
   const handleApplyAdjustment = () => {
@@ -141,6 +189,7 @@ export const InventoryCountModal: React.FC<InventoryCountModalProps> = ({
       const updated = updateInventorySession({
         sessionId: activeEditSession.id,
         countedMap,
+        priceMap,
         notes: sessionNotes,
         modificationReason,
       });
@@ -153,6 +202,7 @@ export const InventoryCountModal: React.FC<InventoryCountModalProps> = ({
     const session = recordInventorySession({
       boutiqueId: activeBoutiqueId,
       countedMap,
+      priceMap,
       notes: sessionNotes,
     });
     if (!session) return;
@@ -165,7 +215,7 @@ export const InventoryCountModal: React.FC<InventoryCountModalProps> = ({
     <div className="fixed inset-0 bg-slate-950/85 backdrop-blur-sm z-50 flex items-center justify-center p-4 overflow-y-auto">
       <div
         id="printable-inventory-session"
-        className="bg-slate-900 border border-white/10 rounded-xl max-w-4xl w-full shadow-2xl overflow-hidden my-6 flex flex-col max-h-[90vh]"
+        className="bg-slate-900 border border-white/10 rounded-xl max-w-6xl w-full shadow-2xl overflow-hidden my-6 flex flex-col max-h-[90vh]"
       >
         {/* Formal Print-Only Header */}
         <div className="hidden print:flex items-start justify-between border-b-2 border-slate-800 pb-3 mb-3">
@@ -228,8 +278,8 @@ export const InventoryCountModal: React.FC<InventoryCountModalProps> = ({
               </h2>
               <div className="text-xs text-slate-400">
                 {isEditMode
-                  ? 'Corrigez les quantités comptées : seuls les écarts supplémentaires ajusteront le stock actuel avec traçabilité.'
-                  : "Pointage des stocks réels, régularisation et archivage automatique dans l'historique"}
+                  ? 'Corrigez les quantités comptées ou les tarifs : les écarts ajusteront le stock et le catalogue avec traçabilité.'
+                  : "Pointage des stocks réels, ajustement des prix si nécessaire et archivage automatique dans l'historique"}
               </div>
             </div>
           </div>
@@ -270,9 +320,17 @@ export const InventoryCountModal: React.FC<InventoryCountModalProps> = ({
               </h3>
               <p className="text-xs text-slate-300 max-w-lg mx-auto leading-relaxed">
                 {completedSession.lastModifiedAt
-                  ? `La rectification post-régularisation a été appliquée au stock et ajoutée à l'historique des modifications (${completedSession.modificationHistory?.length || 1} révision(s)).`
+                  ? `La rectification post-régularisation a été appliquée au stock${
+                      (completedSession.priceModifiedCount ?? 0) > 0
+                        ? ` et ${completedSession.priceModifiedCount} tarif(s) produit ont été actualisés`
+                        : ''
+                    } (${completedSession.modificationHistory?.length || 1} révision(s)).`
                   : completedSession.modifiedCount > 0
-                  ? `${completedSession.modifiedCount} produit(s) ont été régularisés. Chaque écart et modification avant/après a été sauvegardé dans l’historique des inventaires et le journal des mouvements.`
+                  ? `${completedSession.modifiedCount} produit(s) ont été régularisés${
+                      (completedSession.priceModifiedCount ?? 0) > 0
+                        ? ` (dont ${completedSession.priceModifiedCount} tarif(s) mis à jour)`
+                        : ''
+                    }. Chaque écart et modification avant/après a été sauvegardé dans l’historique et le journal d'audit.`
                   : 'Aucun écart constaté : l’inventaire conforme a été horodaté et archivé dans l’historique.'}
               </p>
             </div>
@@ -283,6 +341,11 @@ export const InventoryCountModal: React.FC<InventoryCountModalProps> = ({
                 <div className="text-sm font-bold font-mono text-white tabular-nums mt-0.5">
                   {completedSession.modifiedCount} / {completedSession.totalProductsChecked}
                 </div>
+                {(completedSession.priceModifiedCount ?? 0) > 0 && (
+                  <div className="text-[10px] text-amber-400 font-medium mt-0.5">
+                    {completedSession.priceModifiedCount} tarif(s) mis à jour
+                  </div>
+                )}
               </div>
               <div className="p-3 bg-slate-950 border border-white/10 rounded-lg">
                 <div className="text-[11px] text-slate-400">Écart net unités</div>
@@ -418,14 +481,21 @@ export const InventoryCountModal: React.FC<InventoryCountModalProps> = ({
                 <div className="text-[11px] text-slate-400">
                   {isEditMode ? 'Articles rectifiés' : 'Articles modifiés'}
                 </div>
-                <div
-                  className={`text-sm font-bold font-mono tabular-nums ${
-                    (isEditMode ? itemsRectifiedCount : itemsWithVarianceCount) > 0
-                      ? 'text-amber-400'
-                      : 'text-white'
-                  }`}
-                >
-                  {isEditMode ? itemsRectifiedCount : itemsWithVarianceCount} réf.
+                <div className="flex items-baseline gap-2">
+                  <div
+                    className={`text-sm font-bold font-mono tabular-nums ${
+                      (isEditMode ? itemsRectifiedCount : itemsWithVarianceCount) > 0
+                        ? 'text-amber-400'
+                        : 'text-white'
+                    }`}
+                  >
+                    {isEditMode ? itemsRectifiedCount : itemsWithVarianceCount} réf.
+                  </div>
+                  {pricesModifiedCount > 0 && (
+                    <span className="text-[11px] font-mono font-semibold text-cyan-400 tabular-nums">
+                      · {pricesModifiedCount} prix
+                    </span>
+                  )}
                 </div>
               </div>
               <div className="p-2.5 bg-slate-950 rounded-lg border border-white/10">
@@ -453,19 +523,23 @@ export const InventoryCountModal: React.FC<InventoryCountModalProps> = ({
                   <thead>
                     <tr className="border-b border-white/10 text-[11px] text-slate-400 uppercase font-semibold">
                       <th className="py-2.5 px-3">Article &amp; SKU</th>
-                      <th className="py-2.5 px-3 text-right">
+                      <th className="py-2.5 px-3 text-right whitespace-nowrap">
                         {isEditMode ? 'Stock Avant Réf.' : 'Stock Informatique'}
                       </th>
                       {isEditMode && (
-                        <th className="py-2.5 px-3 text-right">Déjà Régularisé</th>
+                        <th className="py-2.5 px-3 text-right whitespace-nowrap">
+                          Déjà Régularisé
+                        </th>
                       )}
-                      <th className="py-2.5 px-3 text-center">
+                      <th className="py-2.5 px-3 text-center whitespace-nowrap">
                         {isEditMode ? 'Nouveau Compté' : 'Stock Physique Compté'}
                       </th>
-                      <th className="py-2.5 px-3 text-right">
+                      <th className="py-2.5 px-3 text-right whitespace-nowrap">Prix Achat HT</th>
+                      <th className="py-2.5 px-3 text-right whitespace-nowrap">Prix Vente TTC</th>
+                      <th className="py-2.5 px-3 text-right whitespace-nowrap">
                         {isEditMode ? 'Rectification' : 'Écart Unitaire'}
                       </th>
-                      <th className="py-2.5 px-3 text-right">Impact Financier</th>
+                      <th className="py-2.5 px-3 text-right whitespace-nowrap">Impact Financier</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-white/5 font-medium">
@@ -480,7 +554,14 @@ export const InventoryCountModal: React.FC<InventoryCountModalProps> = ({
                       const diff = counted - theo;
                       const rectDiff = counted - oldCounted;
                       const displayDiff = isEditMode ? rectDiff : diff;
-                      const varianceMoney = displayDiff * p.purchasePrice;
+
+                      const currentPrices = priceMap[p.id] || {
+                        purchasePrice: p.purchasePrice,
+                        sellingPrice: p.sellingPrice,
+                      };
+                      const purchaseModified = currentPrices.purchasePrice !== p.purchasePrice;
+                      const sellingModified = currentPrices.sellingPrice !== p.sellingPrice;
+                      const varianceMoney = displayDiff * currentPrices.purchasePrice;
 
                       return (
                         <tr key={p.id} className="hover:bg-slate-800/40 transition-colors">
@@ -495,11 +576,11 @@ export const InventoryCountModal: React.FC<InventoryCountModalProps> = ({
                               {p.sku} · {p.category.split(' & ')[0]}
                             </div>
                           </td>
-                          <td className="py-2.5 px-3 text-right font-mono tabular-nums text-slate-300">
+                          <td className="py-2.5 px-3 text-right font-mono tabular-nums text-slate-300 whitespace-nowrap">
                             {theo} {p.unit}
                           </td>
                           {isEditMode && (
-                            <td className="py-2.5 px-3 text-right font-mono tabular-nums text-slate-400">
+                            <td className="py-2.5 px-3 text-right font-mono tabular-nums text-slate-400 whitespace-nowrap">
                               {oldCounted} {p.unit}
                             </td>
                           )}
@@ -522,7 +603,67 @@ export const InventoryCountModal: React.FC<InventoryCountModalProps> = ({
                               {counted} {p.unit}
                             </span>
                           </td>
-                          <td className="py-2.5 px-3 text-right font-mono tabular-nums">
+                          <td className="py-2.5 px-3 text-right">
+                            <div className="inline-flex flex-col items-end print:hidden">
+                              <input
+                                type="number"
+                                min="0"
+                                value={currentPrices.purchasePrice}
+                                onChange={(e) =>
+                                  handlePriceChange(
+                                    p.id,
+                                    'purchasePrice',
+                                    Number(e.target.value) || 0
+                                  )
+                                }
+                                aria-label={`Prix d'achat HT ${p.name}`}
+                                className={`w-24 px-2 py-1 bg-slate-950 border rounded text-right font-mono tabular-nums font-semibold text-xs focus:outline-none focus:border-cyan-400 ${
+                                  purchaseModified
+                                    ? 'border-cyan-500/70 text-cyan-300'
+                                    : 'border-white/15 text-slate-200'
+                                }`}
+                              />
+                              {purchaseModified && (
+                                <span className="text-[10px] font-mono text-slate-400 mt-0.5">
+                                  Avant : {formatMoney(p.purchasePrice)}
+                                </span>
+                              )}
+                            </div>
+                            <span className="hidden print:inline font-mono">
+                              {formatMoney(currentPrices.purchasePrice)}
+                            </span>
+                          </td>
+                          <td className="py-2.5 px-3 text-right">
+                            <div className="inline-flex flex-col items-end print:hidden">
+                              <input
+                                type="number"
+                                min="0"
+                                value={currentPrices.sellingPrice}
+                                onChange={(e) =>
+                                  handlePriceChange(
+                                    p.id,
+                                    'sellingPrice',
+                                    Number(e.target.value) || 0
+                                  )
+                                }
+                                aria-label={`Prix de vente TTC ${p.name}`}
+                                className={`w-24 px-2 py-1 bg-slate-950 border rounded text-right font-mono tabular-nums font-bold text-xs focus:outline-none focus:border-cyan-400 ${
+                                  sellingModified
+                                    ? 'border-cyan-500/70 text-cyan-300'
+                                    : 'border-white/15 text-white'
+                                }`}
+                              />
+                              {sellingModified && (
+                                <span className="text-[10px] font-mono text-slate-400 mt-0.5">
+                                  Avant : {formatMoney(p.sellingPrice)}
+                                </span>
+                              )}
+                            </div>
+                            <span className="hidden print:inline font-mono font-bold">
+                              {formatMoney(currentPrices.sellingPrice)}
+                            </span>
+                          </td>
+                          <td className="py-2.5 px-3 text-right font-mono tabular-nums whitespace-nowrap">
                             {displayDiff === 0 ? (
                               <span className="text-slate-500 font-medium">0</span>
                             ) : displayDiff > 0 ? (
@@ -531,7 +672,7 @@ export const InventoryCountModal: React.FC<InventoryCountModalProps> = ({
                               <span className="text-rose-400 font-bold">{displayDiff}</span>
                             )}
                           </td>
-                          <td className="py-2.5 px-3 text-right font-mono tabular-nums font-semibold">
+                          <td className="py-2.5 px-3 text-right font-mono tabular-nums font-semibold whitespace-nowrap">
                             {varianceMoney === 0 ? (
                               <span className="text-slate-500">-</span>
                             ) : (
@@ -568,20 +709,26 @@ export const InventoryCountModal: React.FC<InventoryCountModalProps> = ({
             <div className="no-print p-4 border-t border-white/10 flex flex-wrap items-center justify-between gap-3 bg-slate-900">
               <div className="text-xs text-slate-400">
                 {isEditMode ? (
-                  itemsRectifiedCount > 0 ? (
+                  itemsRectifiedCount > 0 || pricesModifiedCount > 0 ? (
                     <span className="text-amber-400 flex items-center gap-1.5 font-medium">
                       <AlertTriangle className="w-4 h-4 shrink-0" />
-                      {itemsRectifiedCount} article(s) seront rectifiés en stock et tracés dans l&apos;historique.
+                      {itemsRectifiedCount > 0 && `${itemsRectifiedCount} article(s) rectifié(s) en stock`}
+                      {itemsRectifiedCount > 0 && pricesModifiedCount > 0 && ' · '}
+                      {pricesModifiedCount > 0 && `${pricesModifiedCount} tarif(s) mis à jour`}
+                      {' '}et tracés dans l&apos;historique.
                     </span>
                   ) : (
                     <span className="text-slate-300">
-                      Modifiez une quantité ou les observations pour enregistrer une rectification.
+                      Modifiez une quantité, un prix ou les observations pour enregistrer une rectification.
                     </span>
                   )
-                ) : itemsWithVarianceCount > 0 ? (
+                ) : itemsWithVarianceCount > 0 || pricesModifiedCount > 0 ? (
                   <span className="text-emerald-400 flex items-center gap-1.5 font-medium">
                     <AlertTriangle className="w-4 h-4 shrink-0" />
-                    {itemsWithVarianceCount} modification(s) seront enregistrées dans l&apos;historique d&apos;inventaire.
+                    {itemsWithVarianceCount > 0 && `${itemsWithVarianceCount} ajustement(s) de stock`}
+                    {itemsWithVarianceCount > 0 && pricesModifiedCount > 0 && ' · '}
+                    {pricesModifiedCount > 0 && `${pricesModifiedCount} tarif(s) modifié(s)`}
+                    {' '}seront enregistrés dans l&apos;historique.
                   </span>
                 ) : (
                   <span className="text-slate-300">

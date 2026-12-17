@@ -73,7 +73,9 @@ export const StockScreen: React.FC = () => {
   // Search & Filters (Catalog)
   const [searchQuery, setSearchQuery] = useState('');
   const [categoryFilter, setCategoryFilter] = useState<string>('all');
-  const [statusFilter, setStatusFilter] = useState<'all' | 'normal' | 'alert' | 'out'>('all');
+  const [statusFilter, setStatusFilter] = useState<
+    'all' | 'in_stock' | 'normal' | 'alert' | 'out'
+  >('all');
   const [activeSubTab, setActiveSubTab] = useState<
     'catalog' | 'movements' | 'inventories' | 'transfers'
   >('catalog');
@@ -118,6 +120,7 @@ export const StockScreen: React.FC = () => {
     if (categoryFilter !== 'all' && p.category !== categoryFilter) return false;
 
     const currentQty = getProductStockInBoutique(p.id, selectedBoutiqueId);
+    if (statusFilter === 'in_stock' && currentQty <= 0) return false;
     if (statusFilter === 'out' && currentQty > 0) return false;
     if (statusFilter === 'alert' && (currentQty > p.minThreshold || currentQty === 0)) return false;
     if (statusFilter === 'normal' && currentQty <= p.minThreshold) return false;
@@ -140,6 +143,8 @@ export const StockScreen: React.FC = () => {
     if (qty === 0) outOfStockCount++;
     else if (qty <= p.minThreshold) alertCount++;
   });
+
+  const inStockCount = products.length - outOfStockCount;
 
   const dormantGrossMargin = Math.max(0, totalSellingValuation - totalPurchaseValuation);
 
@@ -447,11 +452,11 @@ export const StockScreen: React.FC = () => {
                 ))}
               </select>
 
-              <div className="flex items-center bg-slate-950 p-0.5 rounded-lg border border-white/15 text-xs">
+              <div className="flex flex-wrap items-center bg-slate-950 p-0.5 rounded-lg border border-white/15 text-xs">
                 <button
                   type="button"
                   onClick={() => setStatusFilter('all')}
-                  className={`px-2.5 py-1 rounded text-[11px] font-medium transition-colors ${
+                  className={`px-2.5 py-1 rounded text-[11px] font-medium transition-colors whitespace-nowrap ${
                     statusFilter === 'all'
                       ? 'bg-white text-slate-950 font-bold'
                       : 'text-slate-400 hover:text-white'
@@ -461,8 +466,19 @@ export const StockScreen: React.FC = () => {
                 </button>
                 <button
                   type="button"
+                  onClick={() => setStatusFilter('in_stock')}
+                  className={`px-2.5 py-1 rounded text-[11px] font-medium transition-colors whitespace-nowrap ${
+                    statusFilter === 'in_stock'
+                      ? 'bg-cyan-500 text-slate-950 font-bold'
+                      : 'text-slate-400 hover:text-white'
+                  }`}
+                >
+                  En stock ({inStockCount})
+                </button>
+                <button
+                  type="button"
                   onClick={() => setStatusFilter('normal')}
-                  className={`px-2.5 py-1 rounded text-[11px] font-medium transition-colors ${
+                  className={`px-2.5 py-1 rounded text-[11px] font-medium transition-colors whitespace-nowrap ${
                     statusFilter === 'normal'
                       ? 'bg-emerald-500 text-slate-950 font-bold'
                       : 'text-slate-400 hover:text-white'
@@ -473,7 +489,7 @@ export const StockScreen: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => setStatusFilter('alert')}
-                  className={`px-2.5 py-1 rounded text-[11px] font-medium transition-colors ${
+                  className={`px-2.5 py-1 rounded text-[11px] font-medium transition-colors whitespace-nowrap ${
                     statusFilter === 'alert'
                       ? 'bg-amber-500/20 text-amber-400 font-bold'
                       : 'text-slate-400 hover:text-white'
@@ -484,7 +500,7 @@ export const StockScreen: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => setStatusFilter('out')}
-                  className={`px-2.5 py-1 rounded text-[11px] font-medium transition-colors ${
+                  className={`px-2.5 py-1 rounded text-[11px] font-medium transition-colors whitespace-nowrap ${
                     statusFilter === 'out'
                       ? 'bg-rose-500/20 text-rose-400 font-bold'
                       : 'text-slate-400 hover:text-white'
@@ -1055,6 +1071,11 @@ export const StockScreen: React.FC = () => {
                             <div className="text-[10px] text-slate-400 uppercase">Modifiés</div>
                             <div className="text-xs font-mono font-bold text-white tabular-nums">
                               {session.modifiedCount} / {session.totalProductsChecked} réf.
+                              {(session.priceModifiedCount ?? 0) > 0 && (
+                                <span className="ml-1 text-[10px] text-cyan-400 font-semibold">
+                                  ({session.priceModifiedCount} prix)
+                                </span>
+                              )}
                             </div>
                           </div>
                           <div>
@@ -1154,17 +1175,31 @@ export const StockScreen: React.FC = () => {
                                     </td>
                                     <td
                                       className={`py-2.5 px-4 text-right font-mono tabular-nums font-bold ${
-                                        c.delta > 0 ? 'text-emerald-400' : 'text-rose-400'
+                                        c.delta > 0
+                                          ? 'text-emerald-400'
+                                          : c.delta < 0
+                                          ? 'text-rose-400'
+                                          : 'text-slate-400'
                                       }`}
                                     >
                                       {c.delta > 0 ? `+${c.delta}` : c.delta} {c.unit}
                                     </td>
                                     <td className="py-2.5 px-4 text-right font-mono tabular-nums text-slate-400">
-                                      {formatMoney(c.unitCost)}
+                                      <div>{formatMoney(c.unitCost)}</div>
+                                      {c.newSellingPrice !== undefined &&
+                                        c.newSellingPrice !== c.previousSellingPrice && (
+                                          <div className="text-[10px] text-cyan-400">
+                                            PV {formatMoney(c.newSellingPrice)}
+                                          </div>
+                                        )}
                                     </td>
                                     <td
                                       className={`py-2.5 px-4 text-right font-mono tabular-nums font-semibold ${
-                                        c.financialImpact > 0 ? 'text-emerald-400' : 'text-rose-400'
+                                        c.financialImpact > 0
+                                          ? 'text-emerald-400'
+                                          : c.financialImpact < 0
+                                          ? 'text-rose-400'
+                                          : 'text-slate-400'
                                       }`}
                                     >
                                       {formatMoney(c.financialImpact)}
@@ -1232,7 +1267,9 @@ export const StockScreen: React.FC = () => {
                                             className={
                                               mc.deltaAdjustment > 0
                                                 ? 'text-emerald-400'
-                                                : 'text-rose-400'
+                                                : mc.deltaAdjustment < 0
+                                                ? 'text-rose-400'
+                                                : 'text-slate-400'
                                             }
                                           >
                                             {mc.deltaAdjustment > 0
@@ -1240,6 +1277,13 @@ export const StockScreen: React.FC = () => {
                                               : mc.deltaAdjustment}
                                           </span>
                                           )
+                                          {(mc.newPurchasePrice !== undefined ||
+                                            mc.newSellingPrice !== undefined) && (
+                                            <span className="text-cyan-400 ml-1.5">
+                                              · Tarif{mc.newPurchasePrice !== undefined ? ` PA ${formatMoney(mc.newPurchasePrice)}` : ''}
+                                              {mc.newSellingPrice !== undefined ? ` PV ${formatMoney(mc.newSellingPrice)}` : ''}
+                                            </span>
+                                          )}
                                         </span>
                                       ))}
                                     </div>
