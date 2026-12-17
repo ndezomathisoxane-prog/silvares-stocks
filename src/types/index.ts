@@ -445,6 +445,82 @@ export interface PurchaseOrder {
   receivedBy?: string;
 }
 
+export type CommercialDocType =
+  | 'DEVIS'
+  | 'COMMANDE'
+  | 'BON_LIVRAISON'
+  | 'FACTURE'
+  | 'AVOIR';
+
+export type CommercialDocStatus =
+  | 'BROUILLON'
+  | 'A_COMPTABILISER'
+  | 'VALIDEE'
+  | 'COMPTABILISEE'
+  | 'ANNULEE';
+
+export type CommercialBillingMode = 'CLIENT' | 'COMMERCIAL';
+
+export interface CommercialDocItem {
+  id: string;
+  productId: string;
+  productReference?: string;
+  sku?: string;
+  designation: string;
+  unit: string;
+  quantity: number;
+  unitPriceHT: number;
+  purchasePrice: number;
+  discountPercent: number;
+  vatRate: number;
+  unitWeight?: number;
+  totalHT: number;
+  vatAmount: number;
+  totalTTC: number;
+}
+
+export interface CommercialDocument {
+  id: string;
+  docType: CommercialDocType;
+  docNumber: string; // N° Pièce (ex: FA-2026-0001)
+  date: string; // YYYY-MM-DD
+  deliveryDate?: string; // YYYY-MM-DD
+  deliveryDateMode?: 'Prévues' | 'Confirmée';
+  status: CommercialDocStatus;
+  billingMode: CommercialBillingMode; // CLIENT (client + commercial) ou COMMERCIAL (facturation directe au commercial)
+  customerId?: string;
+  customerCode?: string;
+  customerName: string;
+  representativeId?: string;
+  representativeName?: string;
+  boutiqueId: string;
+  reference?: string;
+  affaire?: string;
+  headerNote?: string; // Entête 1
+  shippingMethod?: string; // Expédition
+  performedBy?: string; // Effectué par
+  destination?: string;
+  tariffGrid?: string; // Barèmes
+  globalDiscountPercent: number;
+  footerNote?: string; // Pied
+  items: CommercialDocItem[];
+  netWeight: number;
+  grossWeight: number;
+  subtotalHT: number;
+  discountAmount: number;
+  vatAmount: number;
+  totalTTC: number;
+  amountPaid: number;
+  linkedSaleId?: string;
+  transformedFromId?: string;
+  transformedFromNumber?: string;
+  createdAt: string;
+  updatedAt: string;
+  validatedAt?: string;
+  postedAt?: string;
+  createdBy: string;
+}
+
 export type AuditActionType =
   | 'SALE_RETURN'
   | 'PRICE_CHANGE'
@@ -454,7 +530,8 @@ export type AuditActionType =
   | 'EXPENSE_MODERATION'
   | 'USER_ROLE_ACCESS'
   | 'PRODUCT_DELETE'
-  | 'SETTLEMENT_RECORDED';
+  | 'SETTLEMENT_RECORDED'
+  | 'COMMERCIAL_DOCUMENT';
 
 export type AuditSeverity = 'INFO' | 'WARNING' | 'CRITICAL';
 

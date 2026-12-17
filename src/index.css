@@ -190,7 +190,9 @@
   #printable-transfer-slip,
   #printable-transfer-slip *,
   #printable-settlement-receipt,
-  #printable-settlement-receipt * {
+  #printable-settlement-receipt *,
+  #printable-commercial-doc,
+  #printable-commercial-doc * {
     visibility: visible;
   }
 
@@ -199,7 +201,8 @@
   #printable-inventory-session img,
   #printable-stock-slip img,
   #printable-transfer-slip img,
-  #printable-settlement-receipt img {
+  #printable-settlement-receipt img,
+  #printable-commercial-doc img {
     -webkit-print-color-adjust: exact;
     print-color-adjust: exact;
   }
@@ -219,7 +222,8 @@
   #printable-inventory-session,
   #printable-stock-slip,
   #printable-transfer-slip,
-  #printable-settlement-receipt {
+  #printable-settlement-receipt,
+  #printable-commercial-doc {
     position: absolute !important;
     left: 0 !important;
     top: 0 !important;
@@ -249,7 +253,8 @@
   #printable-inventory-session table,
   #printable-stock-slip table,
   #printable-transfer-slip table,
-  #printable-settlement-receipt table {
+  #printable-settlement-receipt table,
+  #printable-commercial-doc table {
     width: 100% !important;
     border-collapse: collapse !important;
     page-break-inside: auto;
@@ -259,7 +264,8 @@
   #printable-inventory-session thead,
   #printable-stock-slip thead,
   #printable-transfer-slip thead,
-  #printable-settlement-receipt thead {
+  #printable-settlement-receipt thead,
+  #printable-commercial-doc thead {
     display: table-header-group;
   }
 
@@ -267,7 +273,8 @@
   #printable-inventory-session tr,
   #printable-stock-slip tr,
   #printable-transfer-slip tr,
-  #printable-settlement-receipt tr {
+  #printable-settlement-receipt tr,
+  #printable-commercial-doc tr {
     page-break-inside: avoid;
     break-inside: avoid;
   }

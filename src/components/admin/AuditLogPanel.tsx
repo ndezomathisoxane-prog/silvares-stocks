@@ -25,6 +25,7 @@ const ACTION_TYPE_LABELS: Record<AuditActionType, string> = {
   USER_ROLE_ACCESS: 'Rôles & Accès utilisateurs',
   PRODUCT_DELETE: 'Suppression produit',
   SETTLEMENT_RECORDED: 'Règlement client / fournisseur',
+  COMMERCIAL_DOCUMENT: 'Pièce gestion commerciale',
 };
 
 const SEVERITY_CONFIG: Record<
@@ -68,6 +69,8 @@ const getActionIcon = (type: AuditActionType) => {
       return Trash2;
     case 'SETTLEMENT_RECORDED':
       return Wallet;
+    case 'COMMERCIAL_DOCUMENT':
+      return Receipt;
   }
 };
 
@@ -318,6 +321,7 @@ export const AuditLogPanel: React.FC = () => {
           <option value="USER_ROLE_ACCESS">Rôles &amp; Accès utilisateurs</option>
           <option value="PRODUCT_DELETE">Suppression produit</option>
           <option value="SETTLEMENT_RECORDED">Règlement client / fournisseur</option>
+          <option value="COMMERCIAL_DOCUMENT">Pièce gestion commerciale</option>
         </select>
 
         <select

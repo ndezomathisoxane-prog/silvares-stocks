@@ -64,6 +64,7 @@ export const Header: React.FC = () => {
 
   const tabTitles: Record<MainTab, string> = {
     pos: 'Comptoir POS',
+    commercial: 'Gestion Commerciale',
     stock: 'Stocks & Inventaire',
     purchases: 'Achats & Fournisseurs',
     clients: 'Clients & Crédit',

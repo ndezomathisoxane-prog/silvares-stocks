@@ -13,6 +13,7 @@ import {
   TrendingUp,
   X,
   Check,
+  FileText,
 } from 'lucide-react';
 
 export const SalesRepsScreen: React.FC = () => {
@@ -25,6 +26,7 @@ export const SalesRepsScreen: React.FC = () => {
     updateSalesRepGoal,
     shiftClosures,
     formatMoney,
+    openCommercialForRep,
   } = useApp();
 
   // Active month
@@ -309,6 +311,15 @@ export const SalesRepsScreen: React.FC = () => {
                   </div>
                 )}
               </div>
+
+              <button
+                type="button"
+                onClick={() => openCommercialForRep(item.seller.id)}
+                className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg bg-slate-800 hover:bg-emerald-500 border border-slate-700 hover:border-emerald-500 text-xs font-semibold text-emerald-300 hover:text-slate-950 transition-colors"
+              >
+                <FileText className="w-3.5 h-3.5" />
+                <span>Facturer ce commercial</span>
+              </button>
 
             </div>
           ))}

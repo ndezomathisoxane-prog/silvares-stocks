@@ -5,6 +5,11 @@ import {
   AuditSeverity,
   Boutique,
   BusinessSector,
+  CommercialBillingMode,
+  CommercialDocItem,
+  CommercialDocStatus,
+  CommercialDocType,
+  CommercialDocument,
   CurrencyCode,
   Customer,
   Expense,
@@ -91,6 +96,7 @@ import { setServerReachableState } from '../services/offlineSyncService';
 
 export type MainTab =
   | 'pos'
+  | 'commercial'
   | 'clients'
   | 'stock'
   | 'purchases'
@@ -330,6 +336,64 @@ interface AppContextType {
   salesRepGoals: SalesRepGoal[];
   updateSalesRepGoal: (goal: SalesRepGoal) => void;
 
+  // Gestion Commerciale (Pièces & Facturation Commerciaux)
+  commercialDocuments: CommercialDocument[];
+  pendingCommercialRepId: string | null;
+  openCommercialForRep: (repId: string) => void;
+  clearPendingCommercialRepId: () => void;
+  generateCommercialDocNumber: (docType: CommercialDocType) => string;
+  createCommercialDocument: (data: {
+    docType: CommercialDocType;
+    docNumber?: string;
+    date: string;
+    deliveryDate?: string;
+    deliveryDateMode?: 'Prévues' | 'Confirmée';
+    status?: CommercialDocStatus;
+    billingMode: CommercialBillingMode;
+    customerId?: string;
+    customerCode?: string;
+    customerName: string;
+    representativeId?: string;
+    representativeName?: string;
+    boutiqueId: string;
+    reference?: string;
+    affaire?: string;
+    headerNote?: string;
+    shippingMethod?: string;
+    performedBy?: string;
+    destination?: string;
+    tariffGrid?: string;
+    globalDiscountPercent: number;
+    footerNote?: string;
+    items: CommercialDocItem[];
+    netWeight?: number;
+    grossWeight?: number;
+    amountPaid?: number;
+    transformedFromId?: string;
+    transformedFromNumber?: string;
+  }) => { ok: boolean; document?: CommercialDocument; error?: string };
+  updateCommercialDocument: (
+    doc: CommercialDocument
+  ) => { ok: boolean; document?: CommercialDocument; error?: string };
+  validateCommercialDocument: (
+    docId: string
+  ) => { ok: boolean; document?: CommercialDocument; error?: string };
+  postCommercialDocument: (
+    docId: string
+  ) => { ok: boolean; document?: CommercialDocument; error?: string };
+  transformCommercialDocument: (
+    docId: string,
+    targetType: CommercialDocType
+  ) => { ok: boolean; document?: CommercialDocument; error?: string };
+  recordCommercialDocumentPayment: (data: {
+    docId: string;
+    amount: number;
+    method: SettlementMethod;
+    paymentReference?: string;
+    notes?: string;
+  }) => { ok: boolean; error?: string };
+  deleteCommercialDocument: (docId: string) => { ok: boolean; error?: string };
+
   // Anti-fraud Audit Log
   auditLogs: AuditLogEntry[];
 
@@ -380,6 +444,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   // Navigation & session
   const [activeTab, setActiveTabState] = useState<MainTab>('pos');
   const [adminSubTab, setAdminSubTab] = useState<AdminSubTab>('profile');
+  const [pendingCommercialRepId, setPendingCommercialRepId] = useState<string | null>(null);
 
   const [organization, setOrganization] = useState<Organization>(() => {
     const saved = localStorage.getItem(`${STORAGE_KEY_PREFIX}organization`);
@@ -520,6 +585,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return parsed.filter((h) => !h.expiresAt || new Date(h.expiresAt).getTime() > now);
   });
 
+  const [commercialDocuments, setCommercialDocuments] = useState<CommercialDocument[]>(() => {
+    const saved = localStorage.getItem(`${STORAGE_KEY_PREFIX}commercial_docs`);
+    return saved ? JSON.parse(saved) : [];
+  });
+
   const [auditLogs, setAuditLogs] = useState<AuditLogEntry[]>(() => {
     const saved = localStorage.getItem(`${STORAGE_KEY_PREFIX}audit_logs`);
     return saved ? JSON.parse(saved) : [];
@@ -626,6 +696,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   useEffect(() => {
     localStorage.setItem(`${STORAGE_KEY_PREFIX}held_invoices`, JSON.stringify(heldInvoices));
   }, [heldInvoices]);
+
+  useEffect(() => {
+    localStorage.setItem(`${STORAGE_KEY_PREFIX}commercial_docs`, JSON.stringify(commercialDocuments));
+  }, [commercialDocuments]);
 
   useEffect(() => {
     localStorage.setItem(`${STORAGE_KEY_PREFIX}audit_logs`, JSON.stringify(auditLogs));
@@ -949,6 +1023,16 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setActiveTabState('admin');
   };
 
+  const openCommercialForRep = (repId: string) => {
+    if (!isTabAllowedForRole('commercial', currentUser.role)) return;
+    setPendingCommercialRepId(repId);
+    setActiveTabState('commercial');
+  };
+
+  const clearPendingCommercialRepId = () => {
+    setPendingCommercialRepId(null);
+  };
+
   const clearOperationalDemoData = (preserveProducts = false) => {
     const keysToClear = [
       'sales',
@@ -963,6 +1047,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       'purchase_orders',
       'settlements',
       'held_invoices',
+      'commercial_docs',
       'audit_logs',
     ];
     if (!preserveProducts) {
@@ -985,6 +1070,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setPurchaseOrders([]);
     setSettlements([]);
     setHeldInvoices([]);
+    setCommercialDocuments([]);
     setAuditLogs([]);
     void clearOperationalDataInDexie(preserveProducts);
   };
@@ -3996,6 +4082,578 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setPurchaseOrders((prev) => prev.filter((po) => po.id !== orderId));
   };
 
+  // Gestion Commerciale : numérotation, création, validation, transformation, comptabilisation et règlements
+  const COMMERCIAL_PREFIXES: Record<CommercialDocType, string> = {
+    DEVIS: 'DV',
+    COMMANDE: 'BC',
+    BON_LIVRAISON: 'BL',
+    FACTURE: 'FA',
+    AVOIR: 'AV',
+  };
+
+  const computeCommercialTotals = (
+    items: CommercialDocItem[],
+    globalDiscountPercent: number,
+    overrideNetWeight?: number,
+    overrideGrossWeight?: number
+  ) => {
+    const normalizedItems: CommercialDocItem[] = items.map((item) => {
+      const qty = Math.max(0, Number(item.quantity) || 0);
+      const pu = Math.max(0, Number(item.unitPriceHT) || 0);
+      const disc = Math.min(100, Math.max(0, Number(item.discountPercent) || 0));
+      const vatRate = Math.max(0, Number(item.vatRate) || 0);
+      const lineHT = Math.round(qty * pu * (1 - disc / 100));
+      const lineVat = Math.round((lineHT * vatRate) / 100);
+      const lineTTC = lineHT + lineVat;
+      return {
+        ...item,
+        quantity: qty,
+        unitPriceHT: pu,
+        discountPercent: disc,
+        vatRate,
+        totalHT: lineHT,
+        vatAmount: lineVat,
+        totalTTC: lineTTC,
+      };
+    });
+
+    const rawHT = normalizedItems.reduce((sum, i) => sum + i.totalHT, 0);
+    const rawVat = normalizedItems.reduce((sum, i) => sum + i.vatAmount, 0);
+    const safeGlobalDisc = Math.min(100, Math.max(0, Number(globalDiscountPercent) || 0));
+    const discountAmount = Math.round((rawHT * safeGlobalDisc) / 100);
+    const subtotalHT = Math.max(0, rawHT - discountAmount);
+    const vatAmount = Math.round(rawVat * (1 - safeGlobalDisc / 100));
+    const totalTTC = subtotalHT + vatAmount;
+    const computedWeight = Number(
+      normalizedItems
+        .reduce((sum, i) => sum + (Number(i.unitWeight) || 0) * i.quantity, 0)
+        .toFixed(2)
+    );
+    const netWeight =
+      overrideNetWeight !== undefined && Number.isFinite(overrideNetWeight)
+        ? overrideNetWeight
+        : computedWeight;
+    const grossWeight =
+      overrideGrossWeight !== undefined && Number.isFinite(overrideGrossWeight)
+        ? overrideGrossWeight
+        : computedWeight;
+
+    return {
+      items: normalizedItems,
+      subtotalHT,
+      discountAmount,
+      vatAmount,
+      totalTTC,
+      netWeight,
+      grossWeight,
+    };
+  };
+
+  const generateCommercialDocNumber = (docType: CommercialDocType): string => {
+    const prefix = COMMERCIAL_PREFIXES[docType];
+    const year = new Date().getFullYear();
+    const sameTypeCount = commercialDocuments.filter((d) => d.docType === docType).length;
+    let seq = sameTypeCount + 1;
+    let candidate = `${prefix}-${year}-${String(seq).padStart(4, '0')}`;
+    const existingNumbers = new Set(commercialDocuments.map((d) => d.docNumber.toUpperCase()));
+    while (existingNumbers.has(candidate.toUpperCase())) {
+      seq += 1;
+      candidate = `${prefix}-${year}-${String(seq).padStart(4, '0')}`;
+    }
+    return candidate;
+  };
+
+  const applyCommercialValidationSideEffects = (doc: CommercialDocument): CommercialDocument => {
+    const nowIso = new Date().toISOString();
+    const boutiqueName = boutiques.find((b) => b.id === doc.boutiqueId)?.name;
+
+    // Éviter double déduction stock si issu d'un Bon de Livraison déjà validé ou comptabilisé
+    const parentDoc = doc.transformedFromId
+      ? commercialDocuments.find((d) => d.id === doc.transformedFromId)
+      : undefined;
+    const stockAlreadyHandledByBL =
+      parentDoc?.docType === 'BON_LIVRAISON' &&
+      (parentDoc.status === 'VALIDEE' || parentDoc.status === 'COMPTABILISEE');
+
+    const shouldTouchStock =
+      (doc.docType === 'BON_LIVRAISON' ||
+        (doc.docType === 'FACTURE' && !stockAlreadyHandledByBL) ||
+        doc.docType === 'AVOIR') &&
+      !doc.validatedAt;
+
+    if (shouldTouchStock && doc.items.length > 0) {
+      const isCreditNote = doc.docType === 'AVOIR';
+      const stockMovs: StockMovement[] = [];
+      const qtyDeltaByProduct = new Map<string, number>();
+
+      doc.items.forEach((item, idx) => {
+        if (!item.productId || item.quantity <= 0) return;
+        const delta = isCreditNote ? item.quantity : -item.quantity;
+        qtyDeltaByProduct.set(
+          item.productId,
+          (qtyDeltaByProduct.get(item.productId) || 0) + delta
+        );
+        const before = getProductStockInBoutique(item.productId, doc.boutiqueId);
+        const after = organization.allowNegativeStock
+          ? before + delta
+          : Math.max(0, before + delta);
+        stockMovs.push({
+          id: `mov-com-${Date.now()}-${idx}`,
+          productId: item.productId,
+          productName: item.designation,
+          productReference: item.productReference,
+          sku: item.sku,
+          boutiqueId: doc.boutiqueId,
+          boutiqueName,
+          direction: isCreditNote ? 'ENTREE' : 'SORTIE',
+          type: isCreditNote ? 'RETOUR_CLIENT' : 'VENTE',
+          quantity: delta,
+          previousStock: before,
+          newStock: after,
+          unitCost: item.purchasePrice || 0,
+          date: nowIso,
+          reference: doc.docNumber,
+          reason: `${doc.docType === 'BON_LIVRAISON' ? 'Livraison' : isCreditNote ? 'Avoir commercial' : 'Facturation commerciale'} ${doc.docNumber} (${doc.customerName})`,
+          userName: currentUser.name,
+        });
+      });
+
+      if (qtyDeltaByProduct.size > 0) {
+        setProducts((prev) =>
+          prev.map((p) => {
+            const delta = qtyDeltaByProduct.get(p.id);
+            if (!delta) return p;
+            const hasBoutique = p.stocks.some((s) => s.boutiqueId === doc.boutiqueId);
+            const nextStocks = hasBoutique
+              ? p.stocks.map((s) =>
+                  s.boutiqueId === doc.boutiqueId
+                    ? {
+                        ...s,
+                        quantity: organization.allowNegativeStock
+                          ? s.quantity + delta
+                          : Math.max(0, s.quantity + delta),
+                      }
+                    : s
+                )
+              : [
+                  ...p.stocks,
+                  {
+                    boutiqueId: doc.boutiqueId,
+                    quantity: organization.allowNegativeStock ? delta : Math.max(0, delta),
+                  },
+                ];
+            return { ...p, stocks: nextStocks };
+          })
+        );
+      }
+
+      if (stockMovs.length > 0) {
+        setStockMovements((prev) => [...stockMovs, ...prev]);
+      }
+    }
+
+    let linkedSaleId = doc.linkedSaleId;
+    if ((doc.docType === 'FACTURE' || doc.docType === 'AVOIR') && !linkedSaleId) {
+      const sign = doc.docType === 'AVOIR' ? -1 : 1;
+      const saleId = generateClientUuid();
+      const paidPortion = Math.min(doc.totalTTC, Math.max(0, doc.amountPaid));
+      const creditPortion = Math.max(0, doc.totalTTC - paidPortion);
+      const payments: Sale['payments'] = [];
+      if (paidPortion > 0) {
+        payments.push({
+          method: 'ESPECES',
+          amount: sign * paidPortion,
+          reference: doc.docNumber,
+        });
+      }
+      if (creditPortion > 0 || payments.length === 0) {
+        payments.push({
+          method: 'CREDIT_CLIENT',
+          amount: sign * creditPortion,
+          reference: doc.docNumber,
+        });
+      }
+
+      const linkedSale: Sale = {
+        id: saleId,
+        ticketNumber: doc.docNumber,
+        boutiqueId: doc.boutiqueId,
+        sellerId: doc.representativeId || currentUser.id,
+        sellerName: doc.representativeName || currentUser.name,
+        customerId: doc.customerId,
+        customerName:
+          doc.billingMode === 'COMMERCIAL'
+            ? `Commercial · ${doc.representativeName || doc.customerName}`
+            : doc.customerName,
+        date: nowIso,
+        items: doc.items.map((i) => ({
+          productId: i.productId || i.id,
+          productName: i.designation,
+          productReference: i.productReference,
+          sku: i.sku || i.productReference || 'COM',
+          unitPrice: i.quantity > 0 ? Math.round(i.totalTTC / i.quantity) : i.unitPriceHT,
+          purchasePrice: i.purchasePrice || 0,
+          quantity: sign * i.quantity,
+          discountPercent: i.discountPercent,
+          total: sign * i.totalTTC,
+        })),
+        subtotal: sign * doc.subtotalHT,
+        discountAmount: sign * doc.discountAmount,
+        vatAmount: sign * doc.vatAmount,
+        total: sign * doc.totalTTC,
+        payments,
+        amountPaid: sign * paidPortion,
+        changeReturned: 0,
+        status: 'COMPLETED',
+      };
+      setSales((prev) => [linkedSale, ...prev]);
+      linkedSaleId = saleId;
+
+      if (doc.billingMode === 'CLIENT' && doc.customerId && creditPortion !== 0) {
+        setCustomers((prev) =>
+          prev.map((c) =>
+            c.id === doc.customerId
+              ? { ...c, currentDebt: Math.max(0, c.currentDebt + sign * creditPortion) }
+              : c
+          )
+        );
+      }
+    }
+
+    return {
+      ...doc,
+      linkedSaleId,
+      validatedAt: doc.validatedAt || nowIso,
+      updatedAt: nowIso,
+    };
+  };
+
+  const createCommercialDocument: AppContextType['createCommercialDocument'] = (data) => {
+    if (!subscription.consumeOperation('POS_SALE')) {
+      return { ok: false, error: "Quota d'opérations atteint pour cette période." };
+    }
+    const cleanCustomerName = data.customerName.trim();
+    if (!cleanCustomerName) {
+      return { ok: false, error: 'Veuillez sélectionner un client ou un commercial à facturer.' };
+    }
+    if (data.items.length === 0) {
+      return { ok: false, error: 'Ajoutez au moins une ligne article à la pièce commerciale.' };
+    }
+
+    const totals = computeCommercialTotals(
+      data.items,
+      data.globalDiscountPercent,
+      data.netWeight,
+      data.grossWeight
+    );
+    const nowIso = new Date().toISOString();
+    const docNumber = (data.docNumber || '').trim() || generateCommercialDocNumber(data.docType);
+    const initialStatus: CommercialDocStatus =
+      data.status || (data.docType === 'FACTURE' ? 'A_COMPTABILISER' : 'BROUILLON');
+    const amountPaid = Math.min(totals.totalTTC, Math.max(0, Math.round(data.amountPaid || 0)));
+
+    let newDoc: CommercialDocument = {
+      id: `cdoc-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      docType: data.docType,
+      docNumber,
+      date: data.date || nowIso.slice(0, 10),
+      deliveryDate: data.deliveryDate || undefined,
+      deliveryDateMode: data.deliveryDateMode || 'Prévues',
+      status: initialStatus,
+      billingMode: data.billingMode,
+      customerId: data.customerId || undefined,
+      customerCode: data.customerCode || undefined,
+      customerName: cleanCustomerName,
+      representativeId: data.representativeId || undefined,
+      representativeName: data.representativeName || undefined,
+      boutiqueId: data.boutiqueId,
+      reference: data.reference?.trim() || undefined,
+      affaire: data.affaire?.trim() || undefined,
+      headerNote: data.headerNote?.trim() || undefined,
+      shippingMethod: data.shippingMethod?.trim() || undefined,
+      performedBy: data.performedBy?.trim() || currentUser.name,
+      destination: data.destination?.trim() || undefined,
+      tariffGrid: data.tariffGrid?.trim() || 'Tarif Standard',
+      globalDiscountPercent: Math.min(100, Math.max(0, data.globalDiscountPercent || 0)),
+      footerNote: data.footerNote?.trim() || undefined,
+      items: totals.items,
+      netWeight: totals.netWeight,
+      grossWeight: totals.grossWeight,
+      subtotalHT: totals.subtotalHT,
+      discountAmount: totals.discountAmount,
+      vatAmount: totals.vatAmount,
+      totalTTC: totals.totalTTC,
+      amountPaid,
+      transformedFromId: data.transformedFromId,
+      transformedFromNumber: data.transformedFromNumber,
+      createdAt: nowIso,
+      updatedAt: nowIso,
+      createdBy: currentUser.name,
+    };
+
+    if (initialStatus === 'VALIDEE' || initialStatus === 'COMPTABILISEE') {
+      newDoc = applyCommercialValidationSideEffects(newDoc);
+      if (initialStatus === 'COMPTABILISEE') {
+        newDoc.postedAt = nowIso;
+      }
+    }
+
+    setCommercialDocuments((prev) => [newDoc, ...prev]);
+    appendAuditLogs([
+      {
+        actionType: 'COMMERCIAL_DOCUMENT',
+        severity: 'INFO',
+        targetLabel: `${newDoc.docNumber} · ${newDoc.customerName}`,
+        summary: `Création ${newDoc.docType.replace('_', ' ')} ${newDoc.docNumber} (${newDoc.billingMode === 'COMMERCIAL' ? 'Commercial' : 'Client'}${newDoc.representativeName ? ` · Rep: ${newDoc.representativeName}` : ''})`,
+        boutiqueId: newDoc.boutiqueId,
+        afterValue: `${formatMoney(newDoc.totalTTC)} (${newDoc.status})`,
+        financialImpact: newDoc.docType === 'FACTURE' ? newDoc.totalTTC : 0,
+      },
+    ]);
+
+    return { ok: true, document: newDoc };
+  };
+
+  const updateCommercialDocument: AppContextType['updateCommercialDocument'] = (doc) => {
+    const existing = commercialDocuments.find((d) => d.id === doc.id);
+    if (!existing) {
+      return { ok: false, error: 'Pièce commerciale introuvable.' };
+    }
+    const totals = computeCommercialTotals(
+      doc.items,
+      doc.globalDiscountPercent,
+      doc.netWeight,
+      doc.grossWeight
+    );
+    const nowIso = new Date().toISOString();
+    let updatedDoc: CommercialDocument = {
+      ...doc,
+      items: totals.items,
+      subtotalHT: totals.subtotalHT,
+      discountAmount: totals.discountAmount,
+      vatAmount: totals.vatAmount,
+      totalTTC: totals.totalTTC,
+      netWeight: totals.netWeight,
+      grossWeight: totals.grossWeight,
+      amountPaid: Math.min(totals.totalTTC, Math.max(0, Math.round(doc.amountPaid || 0))),
+      updatedAt: nowIso,
+    };
+
+    if (
+      (updatedDoc.status === 'VALIDEE' || updatedDoc.status === 'COMPTABILISEE') &&
+      !updatedDoc.validatedAt
+    ) {
+      updatedDoc = applyCommercialValidationSideEffects(updatedDoc);
+      if (updatedDoc.status === 'COMPTABILISEE' && !updatedDoc.postedAt) {
+        updatedDoc.postedAt = nowIso;
+      }
+    }
+
+    setCommercialDocuments((prev) => prev.map((d) => (d.id === updatedDoc.id ? updatedDoc : d)));
+    return { ok: true, document: updatedDoc };
+  };
+
+  const validateCommercialDocument: AppContextType['validateCommercialDocument'] = (docId) => {
+    const existing = commercialDocuments.find((d) => d.id === docId);
+    if (!existing) {
+      return { ok: false, error: 'Pièce introuvable.' };
+    }
+    if (existing.status === 'ANNULEE') {
+      return { ok: false, error: 'Une pièce annulée ne peut pas être validée.' };
+    }
+    if (existing.items.length === 0) {
+      return { ok: false, error: 'Ajoutez au moins un article avant de valider la pièce.' };
+    }
+
+    const withEffects = applyCommercialValidationSideEffects({
+      ...existing,
+      status: existing.status === 'COMPTABILISEE' ? 'COMPTABILISEE' : 'VALIDEE',
+    });
+
+    setCommercialDocuments((prev) =>
+      prev.map((d) => (d.id === docId ? withEffects : d))
+    );
+    appendAuditLogs([
+      {
+        actionType: 'COMMERCIAL_DOCUMENT',
+        severity: 'WARNING',
+        targetLabel: `${withEffects.docNumber} · ${withEffects.customerName}`,
+        summary: `Validation de la pièce ${withEffects.docNumber} (${withEffects.docType.replace('_', ' ')})`,
+        boutiqueId: withEffects.boutiqueId,
+        beforeValue: existing.status,
+        afterValue: withEffects.status,
+        financialImpact: withEffects.docType === 'FACTURE' ? withEffects.totalTTC : 0,
+      },
+    ]);
+    return { ok: true, document: withEffects };
+  };
+
+  const postCommercialDocument: AppContextType['postCommercialDocument'] = (docId) => {
+    const existing = commercialDocuments.find((d) => d.id === docId);
+    if (!existing) {
+      return { ok: false, error: 'Pièce introuvable.' };
+    }
+    if (existing.status === 'ANNULEE') {
+      return { ok: false, error: 'Impossible de comptabiliser une pièce annulée.' };
+    }
+    const nowIso = new Date().toISOString();
+    const validated = existing.validatedAt
+      ? existing
+      : applyCommercialValidationSideEffects(existing);
+    const posted: CommercialDocument = {
+      ...validated,
+      status: 'COMPTABILISEE',
+      postedAt: validated.postedAt || nowIso,
+      updatedAt: nowIso,
+    };
+    setCommercialDocuments((prev) => prev.map((d) => (d.id === docId ? posted : d)));
+    appendAuditLogs([
+      {
+        actionType: 'COMMERCIAL_DOCUMENT',
+        severity: 'INFO',
+        targetLabel: `${posted.docNumber} · ${posted.customerName}`,
+        summary: `Comptabilisation de ${posted.docNumber}`,
+        boutiqueId: posted.boutiqueId,
+        beforeValue: existing.status,
+        afterValue: 'COMPTABILISEE',
+        financialImpact: posted.totalTTC,
+      },
+    ]);
+    return { ok: true, document: posted };
+  };
+
+  const transformCommercialDocument: AppContextType['transformCommercialDocument'] = (
+    docId,
+    targetType
+  ) => {
+    const source = commercialDocuments.find((d) => d.id === docId);
+    if (!source) {
+      return { ok: false, error: 'Document source introuvable.' };
+    }
+    const result = createCommercialDocument({
+      docType: targetType,
+      date: new Date().toISOString().slice(0, 10),
+      deliveryDate: source.deliveryDate,
+      deliveryDateMode: source.deliveryDateMode,
+      status: targetType === 'FACTURE' ? 'A_COMPTABILISER' : 'BROUILLON',
+      billingMode: source.billingMode,
+      customerId: source.customerId,
+      customerCode: source.customerCode,
+      customerName: source.customerName,
+      representativeId: source.representativeId,
+      representativeName: source.representativeName,
+      boutiqueId: source.boutiqueId,
+      reference: source.reference || source.docNumber,
+      affaire: source.affaire,
+      headerNote: source.headerNote,
+      shippingMethod: source.shippingMethod,
+      performedBy: source.performedBy,
+      destination: source.destination,
+      tariffGrid: source.tariffGrid,
+      globalDiscountPercent: source.globalDiscountPercent,
+      footerNote: source.footerNote,
+      items: source.items.map((item) => ({
+        ...item,
+        id: `citem-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      })),
+      netWeight: source.netWeight,
+      grossWeight: source.grossWeight,
+      amountPaid: 0,
+      transformedFromId: source.id,
+      transformedFromNumber: source.docNumber,
+    });
+    return result;
+  };
+
+  const recordCommercialDocumentPayment: AppContextType['recordCommercialDocumentPayment'] = ({
+    docId,
+    amount,
+    method,
+    paymentReference,
+    notes,
+  }) => {
+    const doc = commercialDocuments.find((d) => d.id === docId);
+    if (!doc) return { ok: false, error: 'Pièce introuvable.' };
+    const cleanAmount = Math.round(amount);
+    if (!Number.isFinite(cleanAmount) || cleanAmount <= 0) {
+      return { ok: false, error: 'Montant invalide.' };
+    }
+    const remaining = Math.max(0, doc.totalTTC - doc.amountPaid);
+    if (remaining <= 0) {
+      return { ok: false, error: 'Cette facture est déjà intégralement réglée.' };
+    }
+    const applied = Math.min(remaining, cleanAmount);
+    const nowIso = new Date().toISOString();
+
+    setCommercialDocuments((prev) =>
+      prev.map((d) =>
+        d.id === docId
+          ? {
+              ...d,
+              amountPaid: Math.min(d.totalTTC, d.amountPaid + applied),
+              updatedAt: nowIso,
+            }
+          : d
+      )
+    );
+
+    if (doc.billingMode === 'CLIENT' && doc.customerId && doc.validatedAt) {
+      const cust = customers.find((c) => c.id === doc.customerId);
+      if (cust && cust.currentDebt > 0) {
+        recordCustomerSettlement({
+          customerId: doc.customerId,
+          boutiqueId: doc.boutiqueId,
+          amount: applied,
+          method,
+          paymentReference: paymentReference || doc.docNumber,
+          saleId: doc.linkedSaleId,
+          notes: notes || `Règlement pièce commerciale ${doc.docNumber}`,
+        });
+      }
+    }
+
+    appendAuditLogs([
+      {
+        actionType: 'SETTLEMENT_RECORDED',
+        severity: 'INFO',
+        targetLabel: `${doc.docNumber} · ${doc.customerName}`,
+        summary: `Encaissement de ${formatMoney(applied)} sur pièce ${doc.docNumber}`,
+        boutiqueId: doc.boutiqueId,
+        beforeValue: `Reste ${formatMoney(remaining)}`,
+        afterValue: `Reste ${formatMoney(Math.max(0, remaining - applied))}`,
+        financialImpact: applied,
+      },
+    ]);
+
+    return { ok: true };
+  };
+
+  const deleteCommercialDocument: AppContextType['deleteCommercialDocument'] = (docId) => {
+    const target = commercialDocuments.find((d) => d.id === docId);
+    if (!target) {
+      return { ok: false, error: 'Pièce introuvable.' };
+    }
+    if (target.status === 'COMPTABILISEE' && currentUser.role !== 'DIRECTRICE') {
+      return {
+        ok: false,
+        error: 'Seul l’Administrateur peut supprimer une pièce déjà comptabilisée.',
+      };
+    }
+    setCommercialDocuments((prev) => prev.filter((d) => d.id !== docId));
+    appendAuditLogs([
+      {
+        actionType: 'COMMERCIAL_DOCUMENT',
+        severity: 'CRITICAL',
+        targetLabel: `${target.docNumber} · ${target.customerName}`,
+        summary: `Suppression de la pièce commerciale ${target.docNumber}`,
+        boutiqueId: target.boutiqueId,
+        beforeValue: `${formatMoney(target.totalTTC)} (${target.status})`,
+        afterValue: 'Supprimée',
+      },
+    ]);
+    return { ok: true };
+  };
+
   const exportOrganizationSnapshot = (): Record<string, unknown> => ({
     version: 1,
     exportedAt: new Date().toISOString(),
@@ -4014,6 +4672,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     suppliers,
     purchaseOrders,
     settlements,
+    commercialDocuments,
     auditLogs,
   });
 
@@ -4061,6 +4720,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       setPurchaseOrders(snap.purchaseOrders as PurchaseOrder[]);
     if (Array.isArray(snap.settlements))
       setSettlements(snap.settlements as Settlement[]);
+    if (Array.isArray(snap.commercialDocuments))
+      setCommercialDocuments(snap.commercialDocuments as CommercialDocument[]);
     if (Array.isArray(snap.auditLogs)) setAuditLogs(snap.auditLogs as AuditLogEntry[]);
 
     return { ok: true };
@@ -4083,6 +4744,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     localStorage.removeItem(`${STORAGE_KEY_PREFIX}purchase_orders`);
     localStorage.removeItem(`${STORAGE_KEY_PREFIX}settlements`);
     localStorage.removeItem(`${STORAGE_KEY_PREFIX}held_invoices`);
+    localStorage.removeItem(`${STORAGE_KEY_PREFIX}commercial_docs`);
     localStorage.removeItem(`${STORAGE_KEY_PREFIX}audit_logs`);
 
     setOrganization(INITIAL_ORGANIZATION);
@@ -4120,6 +4782,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setPurchaseOrders([]);
     setSettlements([]);
     setHeldInvoices([]);
+    setCommercialDocuments([]);
     setAuditLogs([]);
     void clearOperationalDataInDexie(false);
   };
@@ -4211,6 +4874,18 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         deleteSettlement,
         salesRepGoals,
         updateSalesRepGoal,
+        commercialDocuments,
+        pendingCommercialRepId,
+        openCommercialForRep,
+        clearPendingCommercialRepId,
+        generateCommercialDocNumber,
+        createCommercialDocument,
+        updateCommercialDocument,
+        validateCommercialDocument,
+        postCommercialDocument,
+        transformCommercialDocument,
+        recordCommercialDocumentPayment,
+        deleteCommercialDocument,
         auditLogs,
         syncRuntime,
         syncPendingOfflineData,

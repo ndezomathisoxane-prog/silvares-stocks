@@ -12,6 +12,7 @@ import { ErrorBoundary } from './components/ErrorBoundary';
 import { Header } from './components/Header';
 import { Sidebar } from './components/Sidebar';
 import { POSScreen } from './components/pos/POSScreen';
+import { CommercialScreen } from './components/commercial/CommercialScreen';
 import { StockScreen } from './components/stock/StockScreen';
 import { PurchasesScreen } from './components/purchases/PurchasesScreen';
 import { ClientsScreen } from './components/clients/ClientsScreen';
@@ -65,6 +66,7 @@ const MainContent: React.FC = () => {
           )}
           {activeTab === 'clients' && <ClientsScreen />}
           {activeTab === 'expenses' && <ExpensesScreen />}
+          {!isSeller && activeTab === 'commercial' && <CommercialScreen />}
           {!isSeller && activeTab === 'stock' && <StockScreen />}
           {!isSeller && activeTab === 'purchases' && <PurchasesScreen />}
           {!isSeller && activeTab === 'settlements' && <SettlementsScreen />}

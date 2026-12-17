@@ -17,6 +17,7 @@ import {
   AlertTriangle,
   Contact,
   Wallet,
+  Briefcase,
 } from 'lucide-react';
 import { useDexieSyncState } from '../hooks/useDexieSyncState';
 
@@ -53,6 +54,12 @@ export const Sidebar: React.FC = () => {
       label: 'Comptoir POS',
       group: 'operations',
       icon: ShoppingCart,
+    },
+    {
+      id: 'commercial',
+      label: 'Gestion Commerciale',
+      group: 'operations',
+      icon: Briefcase,
     },
     {
       id: 'clients',

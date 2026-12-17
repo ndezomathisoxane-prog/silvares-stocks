@@ -15,6 +15,10 @@ import {
   ChevronDown,
   FileSpreadsheet,
   FileText,
+  Users,
+  Truck,
+  Wallet,
+  ShieldAlert,
 } from 'lucide-react';
 import {
   ResponsiveContainer,
@@ -69,6 +73,10 @@ export const AnalyticsScreen: React.FC = () => {
     getProductStockInBoutique,
     organization,
     currentUser,
+    customers,
+    suppliers,
+    purchaseOrders,
+    settlements,
   } = useApp();
 
   const [period, setPeriod] = useState<'today' | '7days' | '30days' | 'all'>('30days');
@@ -306,6 +314,149 @@ export const AnalyticsScreen: React.FC = () => {
     all: "Tout l'Historique",
   };
 
+  const matchesSelectedPeriod = (isoDate: string): boolean => {
+    if (period === 'all') return true;
+    const d = new Date(isoDate);
+    const now = new Date();
+    if (period === 'today') {
+      return (
+        d.getDate() === now.getDate() &&
+        d.getMonth() === now.getMonth() &&
+        d.getFullYear() === now.getFullYear()
+      );
+    }
+    const diffDays = (now.getTime() - d.getTime()) / (1000 * 3600 * 24);
+    return period === '7days' ? diffDays <= 7 : diffDays <= 30;
+  };
+
+  // --- ANALYSE CLIENTS ---
+  const clientSales = relevantSales.filter((s) => Boolean(s.customerId));
+  const walkInRevenue = relevantSales
+    .filter((s) => !s.customerId)
+    .reduce((sum, s) => sum + s.total, 0);
+  const clientsIdentifiedRevenue = clientSales.reduce((sum, s) => sum + s.total, 0);
+  const totalClientsDebt = customers.reduce((sum, c) => sum + Math.max(0, c.currentDebt), 0);
+  const totalClientsMaxCredit = customers.reduce((sum, c) => sum + Math.max(0, c.maxCredit), 0);
+
+  const relevantClientSettlements = settlements.filter(
+    (st) =>
+      st.direction === 'CLIENT' &&
+      (selectedBoutiqueId === 'all' || st.boutiqueId === selectedBoutiqueId) &&
+      matchesSelectedPeriod(st.date)
+  );
+  const totalClientSettledPeriod = relevantClientSettlements.reduce(
+    (sum, st) => sum + st.amount,
+    0
+  );
+  const clientRecoveryRate =
+    totalClientSettledPeriod + totalClientsDebt > 0
+      ? (totalClientSettledPeriod / (totalClientSettledPeriod + totalClientsDebt)) * 100
+      : 100;
+
+  const clientAnalyticsRows = customers
+    .map((cust) => {
+      const custSales = clientSales.filter((s) => s.customerId === cust.id);
+      const ca = custSales.reduce((sum, s) => sum + s.total, 0);
+      const tickets = custSales.length;
+      const avgBasket = tickets > 0 ? ca / tickets : 0;
+      const creditVolume = custSales.reduce(
+        (sum, s) =>
+          sum +
+          s.payments
+            .filter((p) => p.method === 'CREDIT_CLIENT')
+            .reduce((ps, p) => ps + p.amount, 0),
+        0
+      );
+      const settled = relevantClientSettlements
+        .filter((st) => st.partyId === cust.id)
+        .reduce((sum, st) => sum + st.amount, 0);
+      const creditUsagePct = cust.maxCredit > 0 ? (cust.currentDebt / cust.maxCredit) * 100 : 0;
+      const sharePct = totalRevenue > 0 ? (ca / totalRevenue) * 100 : 0;
+      const sortedDates = custSales
+        .map((s) => new Date(s.date).getTime())
+        .sort((a, b) => b - a);
+      const lastOrderAt = sortedDates[0]
+        ? new Date(sortedDates[0]).toLocaleDateString('fr-FR')
+        : 'Aucune';
+
+      return {
+        id: cust.id,
+        name: cust.name,
+        code: cust.code || '-',
+        phone: cust.phone,
+        city: cust.city || '-',
+        ca,
+        tickets,
+        avgBasket,
+        creditVolume,
+        settled,
+        currentDebt: cust.currentDebt,
+        maxCredit: cust.maxCredit,
+        creditUsagePct,
+        sharePct,
+        lastOrderAt,
+      };
+    })
+    .sort((a, b) => b.ca - a.ca || b.currentDebt - a.currentDebt);
+
+  const clientsAtCreditRisk = clientAnalyticsRows.filter(
+    (c) => c.currentDebt > 0 && c.maxCredit > 0 && c.creditUsagePct >= 80
+  );
+
+  // --- ANALYSE FOURNISSEURS ---
+  const relevantPurchaseOrders = purchaseOrders.filter(
+    (po) =>
+      po.status !== 'ANNULE' &&
+      (selectedBoutiqueId === 'all' || po.boutiqueId === selectedBoutiqueId) &&
+      matchesSelectedPeriod(po.date)
+  );
+  const totalPurchaseSpend = relevantPurchaseOrders.reduce((sum, po) => sum + po.totalTTC, 0);
+  const totalPurchasePaid = relevantPurchaseOrders.reduce((sum, po) => sum + po.amountPaid, 0);
+  const totalSupplierBalanceDue = relevantPurchaseOrders.reduce(
+    (sum, po) => sum + Math.max(0, po.totalTTC - po.amountPaid),
+    0
+  );
+  const receivedOrdersCount = relevantPurchaseOrders.filter((po) => po.status === 'RECU').length;
+  const supplierReceptionRate =
+    relevantPurchaseOrders.length > 0
+      ? (receivedOrdersCount / relevantPurchaseOrders.length) * 100
+      : 0;
+
+  const supplierAnalyticsRows = suppliers
+    .map((sup) => {
+      const supOrders = relevantPurchaseOrders.filter((po) => po.supplierId === sup.id);
+      const ordersCount = supOrders.length;
+      const receivedCount = supOrders.filter((po) => po.status === 'RECU').length;
+      const totalSpend = supOrders.reduce((sum, po) => sum + po.totalTTC, 0);
+      const paidAmount = supOrders.reduce((sum, po) => sum + po.amountPaid, 0);
+      const balanceDue = supOrders.reduce(
+        (sum, po) => sum + Math.max(0, po.totalTTC - po.amountPaid),
+        0
+      );
+      const shareOfSpend = totalPurchaseSpend > 0 ? (totalSpend / totalPurchaseSpend) * 100 : 0;
+      const catalogProductsCount = products.filter(
+        (p) => p.supplier.trim().toLowerCase() === sup.name.trim().toLowerCase()
+      ).length;
+      const paymentCoveragePct = totalSpend > 0 ? (paidAmount / totalSpend) * 100 : 100;
+
+      return {
+        id: sup.id,
+        code: sup.code,
+        name: sup.name,
+        city: sup.city,
+        paymentTerms: sup.paymentTerms,
+        ordersCount,
+        receivedCount,
+        totalSpend,
+        paidAmount,
+        balanceDue,
+        shareOfSpend,
+        catalogProductsCount,
+        paymentCoveragePct,
+      };
+    })
+    .sort((a, b) => b.totalSpend - a.totalSpend || b.balanceDue - a.balanceDue);
+
   const renderChartToPngDataUrl = async (): Promise<{
     dataUrl: string;
     width: number;
@@ -455,6 +606,62 @@ export const AnalyticsScreen: React.FC = () => {
       ];
     });
 
+    const clientHeaders = [
+      'Code Client',
+      'Client',
+      'Téléphone',
+      'Ville',
+      'Tickets',
+      'CA Période',
+      'Panier Moyen',
+      'Règlements Reçus',
+      'Encours Dette Actuel',
+      'Plafond Crédit',
+      'Utilisation Plafond (%)',
+    ];
+
+    const clientRows = clientAnalyticsRows.map((c) => [
+      c.code,
+      c.name,
+      c.phone,
+      c.city,
+      c.tickets,
+      c.ca,
+      Math.round(c.avgBasket),
+      c.settled,
+      c.currentDebt,
+      c.maxCredit,
+      `${c.creditUsagePct.toFixed(1)}%`,
+    ]);
+
+    const supplierHeaders = [
+      'Code Fournisseur',
+      'Fournisseur',
+      'Ville',
+      'Conditions',
+      'Commandes',
+      'Reçues',
+      'Références Catalogue',
+      'Achats TTC',
+      'Montant Réglé',
+      'Solde Dû',
+      'Part Achats (%)',
+    ];
+
+    const supplierRows = supplierAnalyticsRows.map((s) => [
+      s.code,
+      s.name,
+      s.city,
+      s.paymentTerms,
+      s.ordersCount,
+      s.receivedCount,
+      s.catalogProductsCount,
+      s.totalSpend,
+      s.paidAmount,
+      s.balanceDue,
+      `${s.shareOfSpend.toFixed(1)}%`,
+    ]);
+
     if (dataset === 'stock') {
       const csv = `\uFEFF${formatCsvTable(stockHeaders, stockRows)}`;
       triggerFileDownload(`analytics-stock-${fileDate}.csv`, csv, 'text/csv;charset=utf-8;');
@@ -477,10 +684,16 @@ export const AnalyticsScreen: React.FC = () => {
       '',
       `SECTION;DONNEES DES VENTES (${periodLabels[period]} - ${scopeLabel})`,
       formatCsvTable(salesHeaders, salesRows),
+      '',
+      `SECTION;ANALYSE CLIENTS (${periodLabels[period]} - ${scopeLabel})`,
+      formatCsvTable(clientHeaders, clientRows),
+      '',
+      `SECTION;ANALYSE FOURNISSEURS (${periodLabels[period]} - ${scopeLabel})`,
+      formatCsvTable(supplierHeaders, supplierRows),
     ].join('\r\n');
 
     triggerFileDownload(
-      `analytics-stock-et-ventes-${period}-${fileDate}.csv`,
+      `analytics-complet-${period}-${fileDate}.csv`,
       `\uFEFF${combined}`,
       'text/csv;charset=utf-8;'
     );
@@ -974,6 +1187,99 @@ export const AnalyticsScreen: React.FC = () => {
             4: { halign: 'right' },
             5: { halign: 'right' },
             6: { halign: 'right', fontStyle: 'bold' },
+          },
+          margin: { left: margin, right: margin, bottom: 18 },
+        });
+
+        cursorY =
+          ((doc as unknown as { lastAutoTable?: { finalY: number } }).lastAutoTable?.finalY ||
+            cursorY) + 8;
+      }
+
+      if (dataset === 'all') {
+        // Analyse Clients in PDF
+        if (cursorY > pageHeight - 55) {
+          doc.addPage();
+          cursorY = 16;
+        }
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(10);
+        doc.setTextColor(15, 23, 42);
+        doc.text(
+          `${sectionIndex++}. ANALYSE CLIENTS (${customers.length} COMPTE${customers.length > 1 ? 'S' : ''})`,
+          margin,
+          cursorY
+        );
+        cursorY += 3;
+
+        autoTable(doc, {
+          startY: cursorY,
+          head: [['Client', 'Tickets', 'CA Période', 'Règlements', 'Encours Dette', 'Plafond']],
+          body:
+            clientAnalyticsRows.length > 0
+              ? clientAnalyticsRows.slice(0, 20).map((c) => [
+                  sanitizePdfText(c.name),
+                  String(c.tickets),
+                  sanitizePdfText(formatMoney(c.ca)),
+                  sanitizePdfText(formatMoney(c.settled)),
+                  sanitizePdfText(formatMoney(c.currentDebt)),
+                  sanitizePdfText(formatMoney(c.maxCredit)),
+                ])
+              : [['Aucun client enregistré', '-', '-', '-', '-', '-']],
+          theme: 'striped',
+          headStyles: { fillColor: [10, 10, 14], textColor: [255, 255, 255], fontSize: 8 },
+          bodyStyles: { fontSize: 7.5, textColor: [15, 23, 42] },
+          columnStyles: {
+            1: { halign: 'center' },
+            2: { halign: 'right', fontStyle: 'bold' },
+            3: { halign: 'right' },
+            4: { halign: 'right' },
+            5: { halign: 'right' },
+          },
+          margin: { left: margin, right: margin, bottom: 18 },
+        });
+
+        cursorY =
+          ((doc as unknown as { lastAutoTable?: { finalY: number } }).lastAutoTable?.finalY ||
+            cursorY) + 8;
+
+        // Analyse Fournisseurs in PDF
+        if (cursorY > pageHeight - 55) {
+          doc.addPage();
+          cursorY = 16;
+        }
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(10);
+        doc.setTextColor(15, 23, 42);
+        doc.text(
+          `${sectionIndex++}. ANALYSE FOURNISSEURS (${suppliers.length} PARTENAIRE${suppliers.length > 1 ? 'S' : ''})`,
+          margin,
+          cursorY
+        );
+        cursorY += 3;
+
+        autoTable(doc, {
+          startY: cursorY,
+          head: [['Fournisseur', 'Conditions', 'Cmds', 'Achats TTC', 'Réglé', 'Solde Dû']],
+          body:
+            supplierAnalyticsRows.length > 0
+              ? supplierAnalyticsRows.slice(0, 20).map((s) => [
+                  sanitizePdfText(s.name),
+                  sanitizePdfText(s.paymentTerms),
+                  `${s.receivedCount}/${s.ordersCount}`,
+                  sanitizePdfText(formatMoney(s.totalSpend)),
+                  sanitizePdfText(formatMoney(s.paidAmount)),
+                  sanitizePdfText(formatMoney(s.balanceDue)),
+                ])
+              : [['Aucun fournisseur enregistré', '-', '-', '-', '-', '-']],
+          theme: 'striped',
+          headStyles: { fillColor: [249, 115, 22], textColor: [10, 10, 14], fontSize: 8 },
+          bodyStyles: { fontSize: 7.5, textColor: [15, 23, 42] },
+          columnStyles: {
+            2: { halign: 'center' },
+            3: { halign: 'right', fontStyle: 'bold' },
+            4: { halign: 'right' },
+            5: { halign: 'right' },
           },
           margin: { left: margin, right: margin, bottom: 18 },
         });
@@ -1546,6 +1852,262 @@ export const AnalyticsScreen: React.FC = () => {
           </div>
         </div>
 
+      </div>
+
+      {/* Analyse Clients & Analyse Fournisseurs */}
+      <div className="grid grid-cols-1 xl:grid-cols-2 gap-6">
+        {/* Analyse Clients */}
+        <div className="bg-slate-900 border border-slate-800 rounded-xl p-5 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-800">
+            <div>
+              <h2 className="text-xs font-bold text-white uppercase tracking-wider flex items-center gap-1.5">
+                <Users className="w-4 h-4 text-emerald-400" />
+                Analyse Clients &amp; Recouvrement
+              </h2>
+              <p className="text-[11px] text-slate-400 mt-0.5">
+                Part des clients enregistrés vs comptoir, encours de crédit et règlements encaissés.
+              </p>
+            </div>
+            <span className="text-xs font-mono text-emerald-400 font-bold">
+              {customers.length} client(s)
+            </span>
+          </div>
+
+          {/* Client KPI Strip */}
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-xs">
+            <div className="p-3 bg-slate-950/60 border border-slate-800 rounded-lg">
+              <div className="text-[10px] text-slate-400">CA Clients Fidèles</div>
+              <div className="font-mono font-bold text-white tabular-nums mt-0.5">
+                {formatMoney(clientsIdentifiedRevenue)}
+              </div>
+              <div className="text-[10px] text-slate-500 font-mono">
+                Comptoir : {formatMoney(walkInRevenue)}
+              </div>
+            </div>
+            <div className="p-3 bg-slate-950/60 border border-slate-800 rounded-lg">
+              <div className="text-[10px] text-slate-400">Encours Crédit Total</div>
+              <div className="font-mono font-bold text-amber-400 tabular-nums mt-0.5">
+                {formatMoney(totalClientsDebt)}
+              </div>
+              <div className="text-[10px] text-slate-500 font-mono">
+                Plafond : {formatMoney(totalClientsMaxCredit)}
+              </div>
+            </div>
+            <div className="p-3 bg-slate-950/60 border border-slate-800 rounded-lg">
+              <div className="text-[10px] text-slate-400">Règlements Reçus</div>
+              <div className="font-mono font-bold text-emerald-400 tabular-nums mt-0.5">
+                {formatMoney(totalClientSettledPeriod)}
+              </div>
+              <div className="text-[10px] text-slate-500">
+                {relevantClientSettlements.length} encaissement(s)
+              </div>
+            </div>
+            <div className="p-3 bg-slate-950/60 border border-slate-800 rounded-lg">
+              <div className="text-[10px] text-slate-400">Taux Recouvrement</div>
+              <div className="font-mono font-bold text-cyan-400 tabular-nums mt-0.5">
+                {clientRecoveryRate.toFixed(1)}%
+              </div>
+              <div className="text-[10px] text-rose-400 font-mono">
+                {clientsAtCreditRisk.length} client(s) &ge; 80% plafond
+              </div>
+            </div>
+          </div>
+
+          {clientsAtCreditRisk.length > 0 && (
+            <div className="p-2.5 rounded-lg bg-amber-950/30 border border-amber-500/30 flex items-center gap-2 text-[11px] text-amber-200">
+              <ShieldAlert className="w-4 h-4 text-amber-400 shrink-0" />
+              <span>
+                Vigilance plafond :{' '}
+                <strong>
+                  {clientsAtCreditRisk.map((c) => `${c.name} (${c.creditUsagePct.toFixed(0)}%)`).join(', ')}
+                </strong>
+              </span>
+            </div>
+          )}
+
+          {/* Top Clients Table */}
+          <div className="overflow-x-auto max-h-72">
+            <table className="w-full text-left border-collapse text-xs">
+              <thead className="sticky top-0 bg-slate-900 border-b border-slate-800 text-[10px] text-slate-400 uppercase font-semibold">
+                <tr>
+                  <th className="py-2 px-2.5">Client</th>
+                  <th className="py-2 px-2.5 text-center">Tickets</th>
+                  <th className="py-2 px-2.5 text-right">CA Période</th>
+                  <th className="py-2 px-2.5 text-right">Règlements</th>
+                  <th className="py-2 px-2.5 text-right">Dette / Plafond</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-800/60">
+                {clientAnalyticsRows.slice(0, 8).map((c) => (
+                  <tr key={c.id} className="hover:bg-slate-800/30">
+                    <td className="py-2 px-2.5">
+                      <div className="font-semibold text-white">{c.name}</div>
+                      <div className="text-[10px] font-mono text-slate-500">
+                        {c.code} · Dern. achat : {c.lastOrderAt}
+                      </div>
+                    </td>
+                    <td className="py-2 px-2.5 text-center font-mono tabular-nums text-slate-300">
+                      {c.tickets}
+                    </td>
+                    <td className="py-2 px-2.5 text-right font-mono font-bold text-emerald-400 tabular-nums">
+                      {formatMoney(c.ca)}
+                      <div className="text-[10px] font-normal text-slate-500">
+                        {c.sharePct.toFixed(1)}% CA
+                      </div>
+                    </td>
+                    <td className="py-2 px-2.5 text-right font-mono text-cyan-300 tabular-nums">
+                      {formatMoney(c.settled)}
+                    </td>
+                    <td className="py-2 px-2.5 text-right font-mono tabular-nums">
+                      <div
+                        className={
+                          c.creditUsagePct >= 80
+                            ? 'font-bold text-rose-400'
+                            : c.currentDebt > 0
+                            ? 'font-bold text-amber-400'
+                            : 'text-slate-400'
+                        }
+                      >
+                        {formatMoney(c.currentDebt)}
+                      </div>
+                      <div className="text-[10px] text-slate-500">
+                        / {formatMoney(c.maxCredit)} ({c.creditUsagePct.toFixed(0)}%)
+                      </div>
+                    </td>
+                  </tr>
+                ))}
+                {clientAnalyticsRows.length === 0 && (
+                  <tr>
+                    <td colSpan={5} className="py-6 text-center text-slate-500">
+                      Aucun client enregistré dans la base.
+                    </td>
+                  </tr>
+                )}
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        {/* Analyse Fournisseurs */}
+        <div className="bg-slate-900 border border-slate-800 rounded-xl p-5 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-800">
+            <div>
+              <h2 className="text-xs font-bold text-white uppercase tracking-wider flex items-center gap-1.5">
+                <Truck className="w-4 h-4 text-emerald-400" />
+                Analyse Fournisseurs &amp; Approvisionnements
+              </h2>
+              <p className="text-[11px] text-slate-400 mt-0.5">
+                Volume d&apos;achats TTC, taux de réception des commandes et soldes fournisseurs dus.
+              </p>
+            </div>
+            <span className="text-xs font-mono text-emerald-400 font-bold">
+              {suppliers.length} fournisseur(s)
+            </span>
+          </div>
+
+          {/* Supplier KPI Strip */}
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-xs">
+            <div className="p-3 bg-slate-950/60 border border-slate-800 rounded-lg">
+              <div className="text-[10px] text-slate-400">Volume Achats TTC</div>
+              <div className="font-mono font-bold text-white tabular-nums mt-0.5">
+                {formatMoney(totalPurchaseSpend)}
+              </div>
+              <div className="text-[10px] text-slate-500">
+                {relevantPurchaseOrders.length} bon(s) actif(s)
+              </div>
+            </div>
+            <div className="p-3 bg-slate-950/60 border border-slate-800 rounded-lg">
+              <div className="text-[10px] text-slate-400">Montant Réglé</div>
+              <div className="font-mono font-bold text-emerald-400 tabular-nums mt-0.5">
+                {formatMoney(totalPurchasePaid)}
+              </div>
+              <div className="text-[10px] text-slate-500 font-mono">
+                {totalPurchaseSpend > 0
+                  ? `${((totalPurchasePaid / totalPurchaseSpend) * 100).toFixed(0)}% payé`
+                  : '0% payé'}
+              </div>
+            </div>
+            <div className="p-3 bg-slate-950/60 border border-slate-800 rounded-lg">
+              <div className="text-[10px] text-slate-400">Solde Fournisseurs Dû</div>
+              <div className="font-mono font-bold text-amber-400 tabular-nums mt-0.5">
+                {formatMoney(totalSupplierBalanceDue)}
+              </div>
+              <div className="text-[10px] text-slate-500 flex items-center gap-1">
+                <Wallet className="w-3 h-3 text-amber-400" />
+                <span>Reste à décaisser</span>
+              </div>
+            </div>
+            <div className="p-3 bg-slate-950/60 border border-slate-800 rounded-lg">
+              <div className="text-[10px] text-slate-400">Taux Réception</div>
+              <div className="font-mono font-bold text-cyan-400 tabular-nums mt-0.5">
+                {supplierReceptionRate.toFixed(0)}%
+              </div>
+              <div className="text-[10px] text-slate-500 font-mono">
+                {receivedOrdersCount}/{relevantPurchaseOrders.length} reçu(s)
+              </div>
+            </div>
+          </div>
+
+          {/* Top Suppliers Table */}
+          <div className="overflow-x-auto max-h-72">
+            <table className="w-full text-left border-collapse text-xs">
+              <thead className="sticky top-0 bg-slate-900 border-b border-slate-800 text-[10px] text-slate-400 uppercase font-semibold">
+                <tr>
+                  <th className="py-2 px-2.5">Fournisseur</th>
+                  <th className="py-2 px-2.5 text-center">Cmds</th>
+                  <th className="py-2 px-2.5 text-right">Achats TTC</th>
+                  <th className="py-2 px-2.5 text-right">Part %</th>
+                  <th className="py-2 px-2.5 text-right">Solde Dû</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-800/60">
+                {supplierAnalyticsRows.slice(0, 8).map((s) => (
+                  <tr key={s.id} className="hover:bg-slate-800/30">
+                    <td className="py-2 px-2.5">
+                      <div className="font-semibold text-white">{s.name}</div>
+                      <div className="text-[10px] font-mono text-slate-500">
+                        {s.code} · {s.paymentTerms} · {s.catalogProductsCount} réf.
+                      </div>
+                    </td>
+                    <td className="py-2 px-2.5 text-center font-mono tabular-nums text-slate-300">
+                      {s.receivedCount}/{s.ordersCount}
+                    </td>
+                    <td className="py-2 px-2.5 text-right font-mono font-bold text-white tabular-nums">
+                      {formatMoney(s.totalSpend)}
+                    </td>
+                    <td className="py-2 px-2.5 text-right">
+                      <div className="font-mono text-[11px] text-emerald-400 font-semibold">
+                        {s.shareOfSpend.toFixed(1)}%
+                      </div>
+                      <div className="w-16 ml-auto bg-slate-800 rounded-full h-1 mt-1 overflow-hidden">
+                        <div
+                          className="h-full bg-emerald-500 rounded-full"
+                          style={{ width: `${Math.min(100, s.shareOfSpend)}%` }}
+                        />
+                      </div>
+                    </td>
+                    <td className="py-2 px-2.5 text-right font-mono tabular-nums">
+                      <span
+                        className={
+                          s.balanceDue > 0 ? 'font-bold text-amber-400' : 'text-emerald-400'
+                        }
+                      >
+                        {s.balanceDue > 0 ? formatMoney(s.balanceDue) : 'Soldé'}
+                      </span>
+                    </td>
+                  </tr>
+                ))}
+                {supplierAnalyticsRows.length === 0 && (
+                  <tr>
+                    <td colSpan={5} className="py-6 text-center text-slate-500">
+                      Aucun fournisseur enregistré dans la base.
+                    </td>
+                  </tr>
+                )}
+              </tbody>
+            </table>
+          </div>
+        </div>
       </div>
 
     </div>
