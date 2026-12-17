@@ -4,9 +4,11 @@ import {
   AUTH_STORAGE_KEYS,
   DEMO_MODE,
 } from '../config/auth.config';
-import { BusinessSector, CurrencyCode } from '../types';
+import { BusinessSector, CurrencyCode, UserRole } from '../types';
+import { sanitizeUsername } from '../utils/authValidation';
+import { hashPassword, verifyPassword } from '../utils/passwordCrypto';
 
-export type AuthRole = 'Administrateur' | 'Gérant' | 'Vendeur';
+export type AuthRole = 'Administrateur' | 'Gérant' | 'Comptable' | 'Vendeur';
 
 export interface AuthUser {
   id: string;
@@ -65,7 +67,8 @@ interface DemoAccountRecord {
   nom: string;
   email: string;
   username: string;
-  password: string;
+  password?: string; // Rétrocompatibilité uniquement (supprimé à la migration)
+  passwordHash?: string;
   role: AuthRole;
   isActive: boolean;
   organisationId: string;
@@ -160,10 +163,23 @@ function saveDemoDirectory(dir: DemoDirectory): void {
   }
 }
 
-function mapAppRoleToAuthRole(role: 'DIRECTRICE' | 'GERANT' | 'VENDEUR' | 'COMPTABLE'): AuthRole {
+function mapAppRoleToAuthRole(role: UserRole): AuthRole {
   if (role === 'DIRECTRICE') return 'Administrateur';
   if (role === 'GERANT') return 'Gérant';
+  if (role === 'COMPTABLE') return 'Comptable';
   return 'Vendeur';
+}
+
+export function syncOrganisationInDemoDirectory(organisation: AuthOrganisation): void {
+  if (!DEMO_MODE) return;
+  const dir = getDemoDirectory();
+  const idx = dir.organisations.findIndex((o) => o.id === organisation.id);
+  if (idx >= 0) {
+    dir.organisations[idx] = { ...dir.organisations[idx], ...organisation };
+  } else {
+    dir.organisations.push(organisation);
+  }
+  saveDemoDirectory(dir);
 }
 
 export function syncUserInDemoDirectory(
@@ -171,29 +187,44 @@ export function syncUserInDemoDirectory(
   user: {
     id: string;
     name: string;
+    username?: string;
     email: string;
     password?: string;
-    role: 'DIRECTRICE' | 'GERANT' | 'VENDEUR' | 'COMPTABLE';
+    passwordHash?: string;
+    role: UserRole;
     isActive: boolean;
     phone?: string;
   }
 ): void {
   if (!DEMO_MODE) return;
   const dir = getDemoDirectory();
-  if (!dir.organisations.some((o) => o.id === organisation.id)) {
+  const orgIdx = dir.organisations.findIndex((o) => o.id === organisation.id);
+  if (orgIdx >= 0) {
+    dir.organisations[orgIdx] = { ...dir.organisations[orgIdx], ...organisation };
+  } else {
     dir.organisations.push(organisation);
   }
+
   const normalizedEmail = user.email.trim().toLowerCase();
   const existingIdx = dir.accounts.findIndex(
     (a) => a.id === user.id || a.email.toLowerCase() === normalizedEmail
   );
   const existing = existingIdx >= 0 ? dir.accounts[existingIdx] : undefined;
+  const fallbackUsername =
+    sanitizeUsername(normalizedEmail.split('@')[0]) || `user.${user.id.slice(-4)}`;
+  const resolvedUsername =
+    sanitizeUsername(user.username || '') || existing?.username || fallbackUsername;
+
+  const resolvedHash = user.passwordHash || existing?.passwordHash;
+  const resolvedLegacyPassword = resolvedHash ? undefined : existing?.password;
+
   const record: DemoAccountRecord = {
     id: user.id,
     nom: user.name.trim(),
     email: normalizedEmail,
-    username: normalizedEmail.split('@')[0],
-    password: user.password || existing?.password || '',
+    username: resolvedUsername,
+    passwordHash: resolvedHash,
+    ...(resolvedLegacyPassword ? { password: resolvedLegacyPassword } : {}),
     role: mapAppRoleToAuthRole(user.role),
     isActive: user.isActive,
     organisationId: organisation.id,
@@ -205,6 +236,27 @@ export function syncUserInDemoDirectory(
     dir.accounts.push(record);
   }
   saveDemoDirectory(dir);
+}
+
+export function syncWorkspaceUsersInDemoDirectory(
+  organisation: AuthOrganisation,
+  workspaceUsers: Array<{
+    id: string;
+    name: string;
+    username?: string;
+    email: string;
+    password?: string;
+    passwordHash?: string;
+    role: UserRole;
+    isActive: boolean;
+    phone?: string;
+  }>
+): void {
+  if (!DEMO_MODE) return;
+  syncOrganisationInDemoDirectory(organisation);
+  workspaceUsers.forEach((u) => {
+    syncUserInDemoDirectory(organisation, u);
+  });
 }
 
 export function removeUserFromDemoDirectory(userId: string): void {
@@ -238,12 +290,43 @@ export async function loginRequest(payload: LoginPayload): Promise<AuthApiRespon
     }
 
     const dir = getDemoDirectory();
-    const account = dir.accounts.find(
+    const accountIndex = dir.accounts.findIndex(
       (a) => a.email.toLowerCase() === identifier || a.username.toLowerCase() === identifier
     );
+    const account = accountIndex >= 0 ? dir.accounts[accountIndex] : undefined;
 
-    if (!account || account.password !== pwd) {
-      throw new Error('Identifiants incorrects. Vérifiez votre e-mail et votre mot de passe.');
+    if (!account) {
+      throw new Error(
+        'Identifiants incorrects. Vérifiez votre nom d’utilisateur, e-mail et mot de passe.'
+      );
+    }
+
+    const storedCredential = account.passwordHash || account.password;
+    if (!storedCredential) {
+      throw new Error(
+        'Aucun mot de passe n’est défini pour ce compte. Connectez-vous avec Google puis configurez vos identifiants dans les paramètres de l’organisation.'
+      );
+    }
+
+    const validPassword = await verifyPassword(pwd, storedCredential);
+    if (!validPassword) {
+      throw new Error(
+        'Identifiants incorrects. Vérifiez votre nom d’utilisateur, e-mail et mot de passe.'
+      );
+    }
+
+    // Migration automatique d'un éventuel ancien mot de passe en clair vers PBKDF2-SHA256
+    if (!account.passwordHash && account.password) {
+      try {
+        dir.accounts[accountIndex] = {
+          ...account,
+          passwordHash: await hashPassword(pwd),
+          password: undefined,
+        };
+        saveDemoDirectory(dir);
+      } catch {
+        // Ignore migration errors
+      }
     }
 
     if (!account.isActive) {
@@ -327,8 +410,8 @@ export async function registerOrganizationRequest(
       id: userId,
       nom: payload.admin.nom.trim(),
       email: normalizedEmail,
-      username: normalizedEmail.split('@')[0],
-      password: payload.admin.password,
+      username: sanitizeUsername(normalizedEmail.split('@')[0]) || `admin.${Date.now().toString().slice(-4)}`,
+      passwordHash: await hashPassword(payload.admin.password),
       role: 'Administrateur',
       isActive: true,
       organisationId: orgId,

@@ -21,6 +21,40 @@ export function validateEmail(email: string): string | null {
   return null;
 }
 
+const USERNAME_REGEX = /^[a-zA-Z0-9._-]{3,40}$/;
+
+export function sanitizeUsername(raw: string): string {
+  const cleaned = raw
+    .trim()
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-z0-9._-]+/g, '.')
+    .replace(/^[._-]+|[._-]+$/g, '')
+    .slice(0, 40);
+  return cleaned;
+}
+
+export function validateUsername(username: string): string | null {
+  const trimmed = username.trim();
+  if (!trimmed) {
+    return 'Le nom d’utilisateur est obligatoire.';
+  }
+  if (trimmed.includes('@')) {
+    return 'Le nom d’utilisateur ne doit pas contenir « @ » (utilisez le champ e-mail).';
+  }
+  if (trimmed.length < 3) {
+    return 'Le nom d’utilisateur doit contenir au moins 3 caractères.';
+  }
+  if (trimmed.length > 40) {
+    return 'Le nom d’utilisateur ne doit pas dépasser 40 caractères.';
+  }
+  if (!USERNAME_REGEX.test(trimmed)) {
+    return 'Utilisez uniquement des lettres, chiffres, points (.), tirets (-) ou underscores (_).';
+  }
+  return null;
+}
+
 export function validateLoginIdentifier(identifier: string): string | null {
   const trimmed = identifier.trim();
   if (!trimmed) {

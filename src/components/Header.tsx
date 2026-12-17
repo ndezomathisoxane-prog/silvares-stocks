@@ -118,10 +118,10 @@ export const Header: React.FC = () => {
     setSwitchError('');
   };
 
-  const handleConfirmSwitchUser = (e: React.FormEvent) => {
+  const handleConfirmSwitchUser = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!pendingSwitchUser) return;
-    const res = switchUserWithPassword(pendingSwitchUser.id, switchPassword);
+    const res = await switchUserWithPassword(pendingSwitchUser.id, switchPassword);
     if (!res.ok) {
       setSwitchError(res.error || 'Mot de passe incorrect.');
       return;

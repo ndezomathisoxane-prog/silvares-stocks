@@ -84,13 +84,15 @@ export interface HeldInvoice {
 export interface User {
   id: string;
   name: string;
+  username?: string; // Identifiant court pour la connexion à l'espace de travail
   email: string;
   role: UserRole;
   boutiqueId: string; // 'all' or boutique id
   avatarUrl?: string;
   phone?: string;
   jobTitle?: string;
-  password?: string;
+  password?: string; // Transitoire uniquement lors de la saisie (jamais persisté en clair)
+  passwordHash?: string; // Empreinte PBKDF2-SHA256 salée
   pinCode?: string; // 4-digit PIN for POS quick access
   isActive: boolean;
   lastLogin?: string;

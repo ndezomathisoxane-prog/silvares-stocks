@@ -12,10 +12,12 @@ import {
   UserRole,
 } from '../../types';
 import { WhiteLabelManager } from './WhiteLabelManager';
+import { WorkspaceCredentialsPanel } from './WorkspaceCredentialsPanel';
 import { FirebaseSyncPanel } from './FirebaseSyncPanel';
 import { SubscriptionPanel } from './SubscriptionPanel';
 import { AuditLogPanel } from './AuditLogPanel';
 import { GoogleSignInButton } from '../drive/GoogleSignInButton';
+import { sanitizeUsername } from '../../utils/authValidation';
 import {
   isSafeOrganizationLogoUrl,
   processOrganizationLogoFile,
@@ -144,32 +146,47 @@ export const AdminScreen: React.FC = () => {
 
   // --- 1. MY PROFILE STATE ---
   const [profileName, setProfileName] = useState(currentUser.name);
+  const [profileUsername, setProfileUsername] = useState(
+    currentUser.username || sanitizeUsername(currentUser.email.split('@')[0])
+  );
   const [profileJobTitle, setProfileJobTitle] = useState(currentUser.jobTitle || '');
   const [profileEmail, setProfileEmail] = useState(currentUser.email);
   const [profilePhone, setProfilePhone] = useState(currentUser.phone || '');
-  const [profilePassword, setProfilePassword] = useState(currentUser.password || '');
+  const [profilePassword, setProfilePassword] = useState('');
   const [profilePin, setProfilePin] = useState(currentUser.pinCode || '0000');
 
-  const handleSaveMyProfile = (e: React.FormEvent) => {
+  useEffect(() => {
+    setProfileName(currentUser.name);
+    setProfileUsername(currentUser.username || sanitizeUsername(currentUser.email.split('@')[0]));
+    setProfileJobTitle(currentUser.jobTitle || '');
+    setProfileEmail(currentUser.email);
+    setProfilePhone(currentUser.phone || '');
+    setProfilePassword('');
+    setProfilePin(currentUser.pinCode || '0000');
+  }, [currentUser.id, currentUser.name, currentUser.username, currentUser.jobTitle, currentUser.email, currentUser.phone, currentUser.pinCode]);
+
+  const handleSaveMyProfile = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!profileName.trim() || !profileEmail.trim()) return;
     if (!/^\d{4}$/.test(profilePin)) {
       showNotice('error', 'Le code PIN caisse doit contenir exactement 4 chiffres.');
       return;
     }
-    const res = updateUser({
+    const res = await updateUser({
       ...currentUser,
       name: profileName.trim(),
+      username: profileUsername.trim().toLowerCase(),
       jobTitle: profileJobTitle.trim(),
       email: profileEmail.trim().toLowerCase(),
       phone: profilePhone.trim(),
-      password: profilePassword.trim() ? profilePassword : currentUser.password,
+      password: profilePassword.trim() ? profilePassword : undefined,
       pinCode: profilePin,
     });
     if (!res.ok) {
       showNotice('error', res.error || 'Mise à jour impossible.');
       return;
     }
+    setProfilePassword('');
     showNotice('success', 'Votre profil utilisateur et vos identifiants ont été mis à jour.');
   };
 
@@ -181,6 +198,8 @@ export const AdminScreen: React.FC = () => {
   const [editingUser, setEditingUser] = useState<User | null>(null);
 
   const [uName, setUName] = useState('');
+  const [uUsername, setUUsername] = useState('');
+  const [uUsernameManuallyEdited, setUUsernameManuallyEdited] = useState(false);
   const [uEmail, setUEmail] = useState('');
   const [uPhone, setUPhone] = useState('');
   const [uJobTitle, setUJobTitle] = useState('');
@@ -197,6 +216,8 @@ export const AdminScreen: React.FC = () => {
     }
     setEditingUser(null);
     setUName('');
+    setUUsername('');
+    setUUsernameManuallyEdited(false);
     setUEmail('');
     setUPhone('');
     setUJobTitle('');
@@ -215,25 +236,28 @@ export const AdminScreen: React.FC = () => {
     }
     setEditingUser(user);
     setUName(user.name);
+    setUUsername(user.username || sanitizeUsername(user.email.split('@')[0]));
+    setUUsernameManuallyEdited(true);
     setUEmail(user.email);
     setUPhone(user.phone || '');
     setUJobTitle(user.jobTitle || '');
     setURole(user.role);
     setUBoutiqueId(user.boutiqueId);
-    setUPassword(user.password || '');
+    setUPassword('');
     setUPinCode(user.pinCode || '0000');
     setUIsActive(user.isActive);
     setShowUserModal(true);
   };
 
-  const handleSaveUserModal = (e: React.FormEvent) => {
+  const handleSaveUserModal = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!canManageUsers) {
       showNotice('error', 'Seul l’Administrateur / Directeur peut gérer les comptes utilisateurs.');
       return;
     }
     if (!uName.trim() || !uEmail.trim()) return;
-    if (!editingUser && uPassword.trim().length < 6) {
+    const hasExistingSecret = Boolean(editingUser?.passwordHash || editingUser?.password);
+    if ((!editingUser || !hasExistingSecret) && uPassword.trim().length < 6) {
       showNotice('error', 'Veuillez définir un mot de passe d’au moins 6 caractères.');
       return;
     }
@@ -243,15 +267,16 @@ export const AdminScreen: React.FC = () => {
     }
 
     if (editingUser) {
-      const res = updateUser({
+      const res = await updateUser({
         ...editingUser,
         name: uName.trim(),
+        username: uUsername.trim().toLowerCase(),
         email: uEmail.trim().toLowerCase(),
         phone: uPhone.trim(),
         jobTitle: uJobTitle.trim(),
         role: uRole,
         boutiqueId: uBoutiqueId,
-        password: uPassword.trim() ? uPassword : editingUser.password,
+        password: uPassword.trim() ? uPassword : undefined,
         pinCode: uPinCode,
         isActive: uIsActive,
       });
@@ -261,8 +286,9 @@ export const AdminScreen: React.FC = () => {
       }
       showNotice('success', `Profil de ${uName.trim()} mis à jour.`);
     } else {
-      const res = addUser({
+      const res = await addUser({
         name: uName.trim(),
+        username: uUsername.trim().toLowerCase() || undefined,
         email: uEmail.trim().toLowerCase(),
         phone: uPhone.trim(),
         jobTitle: uJobTitle.trim(),
@@ -519,6 +545,7 @@ export const AdminScreen: React.FC = () => {
     return (
       u.name.toLowerCase().includes(q) ||
       u.email.toLowerCase().includes(q) ||
+      (u.username && u.username.toLowerCase().includes(q)) ||
       (u.jobTitle && u.jobTitle.toLowerCase().includes(q))
     );
   });
@@ -615,7 +642,7 @@ export const AdminScreen: React.FC = () => {
               <span className="font-mono text-xs text-emerald-400 font-bold">{currentUser.role}</span>
             </div>
 
-            <form onSubmit={handleSaveMyProfile} className="space-y-4">
+            <form onSubmit={(e) => void handleSaveMyProfile(e)} className="space-y-4">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
                   <label className="block text-xs font-semibold text-slate-300 mb-1">Nom complet *</label>
@@ -625,6 +652,19 @@ export const AdminScreen: React.FC = () => {
                     value={profileName}
                     onChange={(e) => setProfileName(e.target.value)}
                     className="w-full px-3 py-2 bg-slate-950 border border-slate-700 rounded-lg text-xs text-white focus:outline-none focus:border-emerald-500"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-300 mb-1">
+                    Nom d&apos;utilisateur (connexion) *
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={profileUsername}
+                    onChange={(e) => setProfileUsername(e.target.value.toLowerCase().replace(/\s+/g, ''))}
+                    placeholder="Ex: admin.boutique"
+                    className="w-full px-3 py-2 bg-slate-950 border border-slate-700 rounded-lg text-xs font-mono text-emerald-300 focus:outline-none focus:border-emerald-500"
                   />
                 </div>
                 <div>
@@ -646,7 +686,7 @@ export const AdminScreen: React.FC = () => {
                     className="w-full px-3 py-2 bg-slate-950 border border-slate-700 rounded-lg text-xs text-white focus:outline-none focus:border-emerald-500"
                   />
                 </div>
-                <div>
+                <div className="sm:col-span-2">
                   <label className="block text-xs font-semibold text-slate-300 mb-1">Téléphone</label>
                   <input
                     type="text"
@@ -660,12 +700,18 @@ export const AdminScreen: React.FC = () => {
               <div className="p-4 bg-slate-950/60 border border-slate-800 rounded-xl grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
                   <label className="block text-xs font-semibold text-slate-300 mb-1">
-                    Mot de passe de connexion
+                    Nouveau mot de passe de connexion
                   </label>
                   <input
                     type="password"
                     value={profilePassword}
                     onChange={(e) => setProfilePassword(e.target.value)}
+                    autoComplete="new-password"
+                    placeholder={
+                      currentUser.passwordHash || currentUser.password
+                        ? 'Laisser vide pour conserver l’actuel'
+                        : 'Définir un mot de passe (min. 6 car.)'
+                    }
                     className="w-full px-3 py-2 bg-slate-900 border border-slate-700 rounded-lg text-xs text-white"
                   />
                 </div>
@@ -902,7 +948,10 @@ export const AdminScreen: React.FC = () => {
                             )}
                           </div>
                           <div className="text-[11px] text-slate-400">
-                            {u.email} · {u.jobTitle || 'Collaborateur'}
+                            <span className="font-mono text-emerald-400">
+                              @{u.username || sanitizeUsername(u.email.split('@')[0])}
+                            </span>{' '}
+                            · {u.email} · {u.jobTitle || 'Collaborateur'}
                           </div>
                         </td>
                         <td className="py-3 px-4">
@@ -1017,10 +1066,11 @@ export const AdminScreen: React.FC = () => {
 
       {/* TAB 3: CONFIGURATION DE L'ORGANISATION */}
       {adminSubTab === 'organization' && (
-        <form
-          onSubmit={handleSaveOrganization}
-          className="bg-slate-900 border border-slate-800 rounded-xl p-6 space-y-6"
-        >
+        <div className="space-y-6">
+          <form
+            onSubmit={handleSaveOrganization}
+            className="bg-slate-900 border border-slate-800 rounded-xl p-6 space-y-6"
+          >
           <div className="pb-3 border-b border-slate-800 flex flex-wrap items-center justify-between gap-3">
             <div>
               <h2 className="text-sm font-bold text-white">
@@ -1630,7 +1680,10 @@ export const AdminScreen: React.FC = () => {
               </button>
             </div>
           )}
-        </form>
+          </form>
+
+          <WorkspaceCredentialsPanel onNotify={showNotice} />
+        </div>
       )}
 
       {/* TAB 4: BOUTIQUES & DÉPÔTS */}
@@ -1715,6 +1768,8 @@ export const AdminScreen: React.FC = () => {
       {/* TAB 5: MARQUE BLANCHE, THÈME & PARAMÈTRES DE CONNEXION */}
       {adminSubTab === 'login_config' && (
         <div className="space-y-6">
+          <WorkspaceCredentialsPanel onNotify={showNotice} />
+
           <WhiteLabelManager
             canManage={canManageOrg}
             organizationTradeName={organization.tradeName}
@@ -1948,7 +2003,7 @@ export const AdminScreen: React.FC = () => {
               </button>
             </div>
 
-            <form onSubmit={handleSaveUserModal} className="p-6 space-y-4">
+            <form onSubmit={(e) => void handleSaveUserModal(e)} className="p-6 space-y-4">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="block text-xs font-semibold text-slate-300 mb-1">Nom complet *</label>
@@ -1956,9 +2011,31 @@ export const AdminScreen: React.FC = () => {
                     type="text"
                     required
                     value={uName}
-                    onChange={(e) => setUName(e.target.value)}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setUName(val);
+                      if (!editingUser && !uUsernameManuallyEdited) {
+                        setUUsername(sanitizeUsername(val));
+                      }
+                    }}
                     placeholder="Ex: Moussa Fall"
                     className="w-full px-3 py-2 bg-slate-950 border border-slate-700 rounded-lg text-xs text-white"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-300 mb-1">
+                    Nom d&apos;utilisateur (connexion) *
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={uUsername}
+                    onChange={(e) => {
+                      setUUsernameManuallyEdited(true);
+                      setUUsername(e.target.value.toLowerCase().replace(/\s+/g, ''));
+                    }}
+                    placeholder="Ex: moussa.fall"
+                    className="w-full px-3 py-2 bg-slate-950 border border-slate-700 rounded-lg text-xs font-mono text-emerald-300"
                   />
                 </div>
                 <div>
@@ -2022,12 +2099,19 @@ export const AdminScreen: React.FC = () => {
                 </div>
                 <div>
                   <label className="block text-xs font-semibold text-slate-300 mb-1">
-                    {editingUser ? 'Nouveau mot de passe (optionnel)' : 'Mot de passe *'}
+                    {editingUser && (editingUser.passwordHash || editingUser.password)
+                      ? 'Nouveau mot de passe (optionnel)'
+                      : 'Mot de passe *'}
                   </label>
                   <input
                     type="password"
-                    required={!editingUser}
-                    placeholder={editingUser ? 'Laisser vide pour conserver' : 'Minimum 6 caractères'}
+                    required={!editingUser || !(editingUser.passwordHash || editingUser.password)}
+                    autoComplete="new-password"
+                    placeholder={
+                      editingUser && (editingUser.passwordHash || editingUser.password)
+                        ? 'Laisser vide pour conserver'
+                        : 'Minimum 6 caractères'
+                    }
                     value={uPassword}
                     onChange={(e) => setUPassword(e.target.value)}
                     className="w-full px-3 py-2 bg-slate-950 border border-slate-700 rounded-lg text-xs font-mono text-white"

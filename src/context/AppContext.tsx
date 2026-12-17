@@ -48,12 +48,16 @@ import {
   AuthOrganisation,
   AuthRole,
   removeUserFromDemoDirectory,
+  syncOrganisationInDemoDirectory,
   syncUserInDemoDirectory,
+  syncWorkspaceUsersInDemoDirectory,
 } from '../services/authService';
 import {
   ensureProductsHaveReferences,
   generateNextProductReference,
 } from '../utils/productReference';
+import { sanitizeUsername, validateUsername } from '../utils/authValidation';
+import { hashPassword, verifyPassword } from '../utils/passwordCrypto';
 import {
   DexieAlerteSyncRow,
   SyncAlertStatut,
@@ -141,9 +145,9 @@ interface AppContextType {
   updateOrganization: (updated: Organization) => void;
   createOrganization: (payload: CreateOrganizationPayload) => void;
   isAuthenticated: boolean;
-  loginWithEmail: (email: string, password: string) => { ok: boolean; error?: string };
+  loginWithEmail: (email: string, password: string) => Promise<{ ok: boolean; error?: string }>;
   loginWithPin: (pin: string, userId?: string) => { ok: boolean; error?: string };
-  switchUserWithPassword: (userId: string, password: string) => { ok: boolean; error?: string };
+  switchUserWithPassword: (userId: string, password: string) => Promise<{ ok: boolean; error?: string }>;
   logout: () => void;
 
   // Boutiques
@@ -158,8 +162,8 @@ interface AppContextType {
   // Users & Profiles
   users: User[];
   currentUser: User;
-  addUser: (user: Omit<User, 'id'>) => { ok: boolean; user?: User; error?: string };
-  updateUser: (user: User) => { ok: boolean; error?: string };
+  addUser: (user: Omit<User, 'id'>) => Promise<{ ok: boolean; user?: User; error?: string }>;
+  updateUser: (user: User) => Promise<{ ok: boolean; error?: string }>;
   toggleUserActive: (id: string) => { ok: boolean; error?: string };
   deleteUser: (id: string) => { ok: boolean; error?: string };
 
@@ -531,7 +535,36 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   }, [boutiques]);
 
   useEffect(() => {
-    localStorage.setItem(`${STORAGE_KEY_PREFIX}users`, JSON.stringify(users));
+    const sanitizedUsers = users.map(({ password: _transientPassword, ...rest }) => rest);
+    localStorage.setItem(`${STORAGE_KEY_PREFIX}users`, JSON.stringify(sanitizedUsers));
+  }, [users]);
+
+  // Migration douce : convertir tout ancien mot de passe en clair en empreinte PBKDF2-SHA256
+  useEffect(() => {
+    const legacyUsers = users.filter((u) => u.password && !u.passwordHash);
+    if (legacyUsers.length === 0) return;
+    let cancelled = false;
+    void Promise.all(
+      users.map(async (u) => {
+        if (u.password && !u.passwordHash) {
+          const passwordHash = await hashPassword(u.password);
+          const { password: _p, ...rest } = u;
+          return { ...rest, passwordHash };
+        }
+        return u;
+      })
+    )
+      .then((migrated) => {
+        if (!cancelled) {
+          setUsers(migrated);
+        }
+      })
+      .catch(() => {
+        // Ignore migration failure
+      });
+    return () => {
+      cancelled = true;
+    };
   }, [users]);
 
   useEffect(() => {
@@ -856,6 +889,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const mapAuthRole = (role: AuthRole): UserRole => {
     if (role === 'Administrateur') return 'DIRECTRICE';
     if (role === 'Gérant') return 'GERANT';
+    if (role === 'Comptable') return 'COMPTABLE';
     return 'VENDEUR';
   };
 
@@ -865,6 +899,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       ? {
           id: auth.user.id,
           name: auth.user.nom,
+          username: auth.user.username || sanitizeUsername(auth.user.email.split('@')[0]),
           email: auth.user.email,
           role: mapAuthRole(auth.user.role),
           boutiqueId: auth.user.role === 'Administrateur' ? 'all' : boutiques[0]?.id || 'b1',
@@ -1002,6 +1037,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const mapAuthRole = (role: AuthRole): UserRole => {
       if (role === 'Administrateur') return 'DIRECTRICE';
       if (role === 'Gérant') return 'GERANT';
+      if (role === 'Comptable') return 'COMPTABLE';
       return 'VENDEUR';
     };
 
@@ -1054,15 +1090,18 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         managerName: reg.admin.nom,
       };
 
+      const adminUsername =
+        sanitizeUsername(reg.admin.email.split('@')[0]) ||
+        `admin.${Date.now().toString().slice(-4)}`;
       const adminUser: User = {
         id: targetUser.id,
         name: reg.admin.nom,
+        username: adminUsername,
         email: reg.admin.email.toLowerCase(),
         role: 'DIRECTRICE',
         boutiqueId: 'all',
         phone: reg.admin.telephone,
         jobTitle: 'Administrateur',
-        password: reg.admin.password,
         pinCode: '0000',
         isActive: true,
         lastLogin: new Date().toISOString(),
@@ -1077,6 +1116,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       clearOperationalDemoData(false);
       setIsAuthenticated(true);
       setActiveTabState('pos');
+
+      if (reg.admin.password) {
+        void hashPassword(reg.admin.password).then((passwordHash) => {
+          setUsers((prev) =>
+            prev.map((u) => (u.id === adminUser.id ? { ...u, passwordHash } : u))
+          );
+        });
+      }
       return;
     }
 
@@ -1128,10 +1175,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       };
       setBoutiques([primaryBoutique]);
       setSelectedBoutiqueId(mappedRole === 'DIRECTRICE' ? 'all' : primaryBoutique.id);
+      const fallbackUsername =
+        sanitizeUsername(targetUser.username || targetUser.email.split('@')[0]) ||
+        `user.${targetUser.id.slice(-4)}`;
       setUsers([
         {
           id: targetUser.id,
           name: targetUser.nom,
+          username: fallbackUsername,
           email: targetUser.email,
           role: mappedRole,
           boutiqueId: mappedRole === 'DIRECTRICE' ? 'all' : primaryBoutique.id,
@@ -1145,6 +1196,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       clearOperationalDemoData(false);
     } else {
       // Same org: ensure authenticated user exists in users list
+      const fallbackUsername =
+        sanitizeUsername(targetUser.username || targetUser.email.split('@')[0]) ||
+        `user.${targetUser.id.slice(-4)}`;
       setUsers((prev) => {
         const exists = prev.some((u) => u.id === targetUser.id);
         if (exists) {
@@ -1153,6 +1207,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
               ? {
                   ...u,
                   name: targetUser.nom,
+                  username: u.username || fallbackUsername,
                   email: targetUser.email,
                   role: mappedRole,
                   avatarUrl: targetUser.avatarUrl || u.avatarUrl,
@@ -1165,6 +1220,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           {
             id: targetUser.id,
             name: targetUser.nom,
+            username: fallbackUsername,
             email: targetUser.email,
             role: mappedRole,
             boutiqueId: mappedRole === 'DIRECTRICE' ? 'all' : boutiques[0]?.id || 'b1',
@@ -1183,10 +1239,46 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setActiveTabState('pos');
   }, [auth.isAuthenticated, auth.user, auth.organisation, auth.lastRegistration]);
 
+  // Maintenir l'annuaire de connexion synchronisé avec l'organisation et ses utilisateurs
+  useEffect(() => {
+    if (!isAuthenticated || users.length === 0) return;
+    syncWorkspaceUsersInDemoDirectory(
+      {
+        id: organization.id,
+        nom: organization.name,
+        secteur: organization.sector,
+        pays: organization.country,
+        ville: organization.city,
+        telephone: organization.phone,
+        devise: organization.defaultCurrency,
+      },
+      users
+    );
+  }, [
+    isAuthenticated,
+    organization.id,
+    organization.name,
+    organization.sector,
+    organization.country,
+    organization.city,
+    organization.phone,
+    organization.defaultCurrency,
+    users,
+  ]);
+
   // Organization operations
   const updateOrganization = (updated: Organization) => {
     setOrganization(updated);
     setCurrency(updated.defaultCurrency);
+    syncOrganisationInDemoDirectory({
+      id: updated.id,
+      nom: updated.name,
+      secteur: updated.sector,
+      pays: updated.country,
+      ville: updated.city,
+      telephone: updated.phone,
+      devise: updated.defaultCurrency,
+    });
   };
 
   const createOrganization = (payload: CreateOrganizationPayload) => {
@@ -1287,11 +1379,18 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setActiveTabState('pos');
   };
 
-  const loginWithEmail = (email: string, password: string): { ok: boolean; error?: string } => {
-    const normalizedEmail = email.trim().toLowerCase();
-    const matched = users.find((u) => u.email.toLowerCase() === normalizedEmail);
+  const loginWithEmail = async (
+    identifier: string,
+    password: string
+  ): Promise<{ ok: boolean; error?: string }> => {
+    const normalized = identifier.trim().toLowerCase();
+    const matched = users.find(
+      (u) =>
+        u.email.toLowerCase() === normalized ||
+        (u.username && u.username.toLowerCase() === normalized)
+    );
     if (!matched) {
-      return { ok: false, error: 'Aucun compte utilisateur trouvé avec cet e-mail.' };
+      return { ok: false, error: 'Aucun compte utilisateur trouvé avec cet identifiant.' };
     }
     if (!matched.isActive) {
       return {
@@ -1299,7 +1398,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         error: 'Ce profil utilisateur est suspendu. Contactez votre Direction.',
       };
     }
-    if (!matched.password || matched.password !== password) {
+    const storedSecret = matched.passwordHash || matched.password;
+    if (!storedSecret || !(await verifyPassword(password, storedSecret))) {
       return { ok: false, error: 'Mot de passe incorrect.' };
     }
     completeLoginForUser(matched);
@@ -1324,10 +1424,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return { ok: true };
   };
 
-  const switchUserWithPassword = (
+  const switchUserWithPassword = async (
     userId: string,
     password: string
-  ): { ok: boolean; error?: string } => {
+  ): Promise<{ ok: boolean; error?: string }> => {
     const matched = users.find((u) => u.id === userId);
     if (!matched) {
       return { ok: false, error: 'Profil utilisateur introuvable.' };
@@ -1338,7 +1438,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         error: 'Ce profil utilisateur est actuellement désactivé.',
       };
     }
-    if (!matched.password || matched.password !== password) {
+    const storedSecret = matched.passwordHash || matched.password;
+    if (!storedSecret || !(await verifyPassword(password, storedSecret))) {
       return {
         ok: false,
         error: 'Mot de passe incorrect pour ce profil.',
@@ -1417,7 +1518,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   });
 
   // User Profile CRUD — strictly restricted to Administrateur / Directeur (DIRECTRICE)
-  const addUser = (data: Omit<User, 'id'>): { ok: boolean; user?: User; error?: string } => {
+  const addUser = async (
+    data: Omit<User, 'id'>
+  ): Promise<{ ok: boolean; user?: User; error?: string }> => {
     if (currentUser.role !== 'DIRECTRICE') {
       return {
         ok: false,
@@ -1428,13 +1531,38 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     if (!normalizedEmail || !data.name.trim()) {
       return { ok: false, error: 'Le nom complet et l’adresse e-mail sont obligatoires.' };
     }
+    const rawUsername =
+      data.username !== undefined && data.username.trim() !== ''
+        ? data.username.trim().toLowerCase()
+        : sanitizeUsername(normalizedEmail.split('@')[0]) || `user.${Date.now().toString().slice(-4)}`;
+    const usernameErr = validateUsername(rawUsername);
+    if (usernameErr) {
+      return { ok: false, error: usernameErr };
+    }
     if (users.some((u) => u.email.toLowerCase() === normalizedEmail)) {
       return { ok: false, error: 'Un utilisateur existe déjà avec cette adresse e-mail.' };
     }
+    if (
+      users.some(
+        (u) => (u.username || sanitizeUsername(u.email.split('@')[0])).toLowerCase() === rawUsername
+      )
+    ) {
+      return { ok: false, error: `Le nom d’utilisateur « ${rawUsername} » est déjà utilisé.` };
+    }
+
+    const plainPassword = (data.password || '').trim();
+    if (!data.passwordHash && plainPassword.length < 6) {
+      return { ok: false, error: 'Veuillez définir un mot de passe d’au moins 6 caractères.' };
+    }
+    const passwordHash = data.passwordHash || (await hashPassword(plainPassword));
+
+    const { password: _discardPlain, ...restData } = data;
     const newUser: User = {
-      ...data,
+      ...restData,
+      username: rawUsername,
       email: normalizedEmail,
       name: data.name.trim(),
+      passwordHash,
       id: `u-${Date.now()}`,
     };
     setUsers((prev) => [...prev, newUser]);
@@ -1450,13 +1578,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           newUser.boutiqueId === 'all'
             ? 'Tout le réseau'
             : boutiques.find((b) => b.id === newUser.boutiqueId)?.name,
-        afterValue: `${newUser.role} · ${newUser.email}`,
+        afterValue: `@${newUser.username} · ${newUser.role} · ${newUser.email}`,
       },
     ]);
     return { ok: true, user: newUser };
   };
 
-  const updateUser = (updated: User): { ok: boolean; error?: string } => {
+  const updateUser = async (updated: User): Promise<{ ok: boolean; error?: string }> => {
     const isAdmin = currentUser.role === 'DIRECTRICE';
     const isSelfUpdate = updated.id === currentUser.id;
     if (!isAdmin && !isSelfUpdate) {
@@ -1470,15 +1598,61 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       return { ok: false, error: 'Utilisateur introuvable.' };
     }
     const normalizedEmail = updated.email.trim().toLowerCase();
+    if (!normalizedEmail) {
+      return { ok: false, error: 'L’adresse e-mail est obligatoire.' };
+    }
     if (users.some((u) => u.id !== updated.id && u.email.toLowerCase() === normalizedEmail)) {
       return { ok: false, error: 'Cette adresse e-mail est déjà utilisée par un autre profil.' };
     }
+
+    const fallbackUsername =
+      existing.username || sanitizeUsername(normalizedEmail.split('@')[0]) || `user.${existing.id.slice(-4)}`;
+    const normalizedUsername =
+      updated.username !== undefined && updated.username.trim() !== ''
+        ? updated.username.trim().toLowerCase()
+        : fallbackUsername;
+    const usernameErr = validateUsername(normalizedUsername);
+    if (usernameErr) {
+      return { ok: false, error: usernameErr };
+    }
+    if (
+      users.some(
+        (u) =>
+          u.id !== updated.id &&
+          (u.username || sanitizeUsername(u.email.split('@')[0])).toLowerCase() ===
+            normalizedUsername
+      )
+    ) {
+      return {
+        ok: false,
+        error: `Le nom d’utilisateur « ${normalizedUsername} » est déjà attribué à un autre compte.`,
+      };
+    }
+
+    const newPlainPassword = (updated.password || '').trim();
+    if (newPlainPassword && newPlainPassword.length < 6) {
+      return { ok: false, error: 'Le nouveau mot de passe doit contenir au moins 6 caractères.' };
+    }
+
+    const resolvedPasswordHash = newPlainPassword
+      ? await hashPassword(newPlainPassword)
+      : updated.passwordHash || existing.passwordHash;
+
+    const { password: _discardPlain, ...restUpdated } = updated;
+
     // Non-admins editing their own profile cannot escalate their role or activation state
     const safeUpdated: User = isAdmin
-      ? { ...updated, email: normalizedEmail }
-      : {
-          ...updated,
+      ? {
+          ...restUpdated,
+          username: normalizedUsername,
           email: normalizedEmail,
+          passwordHash: resolvedPasswordHash,
+        }
+      : {
+          ...restUpdated,
+          username: normalizedUsername,
+          email: normalizedEmail,
+          passwordHash: resolvedPasswordHash,
           role: existing.role,
           boutiqueId: existing.boutiqueId,
           isActive: existing.isActive,
@@ -1489,19 +1663,23 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const roleChanged = existing.role !== safeUpdated.role;
     const siteChanged = existing.boutiqueId !== safeUpdated.boutiqueId;
     const pinChanged = existing.pinCode !== safeUpdated.pinCode;
-    if (roleChanged || siteChanged || pinChanged) {
+    const usernameChanged = (existing.username || '') !== (safeUpdated.username || '');
+    const passwordChanged = Boolean(newPlainPassword);
+    if (roleChanged || siteChanged || pinChanged || usernameChanged || passwordChanged) {
       appendAuditLogs([
         {
           actionType: 'USER_ROLE_ACCESS',
-          severity: roleChanged ? 'CRITICAL' : 'WARNING',
+          severity: roleChanged || passwordChanged ? 'CRITICAL' : 'WARNING',
           targetLabel: safeUpdated.name,
           summary: roleChanged
             ? `Changement de rôle pour ${safeUpdated.name}`
+            : passwordChanged || usernameChanged
+            ? `Mise à jour des identifiants de connexion (@${safeUpdated.username}) pour ${safeUpdated.name}`
             : siteChanged
             ? `Changement d'affectation boutique pour ${safeUpdated.name}`
             : `Modification du code PIN caisse pour ${safeUpdated.name}`,
-          beforeValue: `${existing.role} (${existing.boutiqueId === 'all' ? 'Réseau' : boutiques.find((b) => b.id === existing.boutiqueId)?.name || existing.boutiqueId})`,
-          afterValue: `${safeUpdated.role} (${safeUpdated.boutiqueId === 'all' ? 'Réseau' : boutiques.find((b) => b.id === safeUpdated.boutiqueId)?.name || safeUpdated.boutiqueId})`,
+          beforeValue: `${existing.username ? `@${existing.username} · ` : ''}${existing.role}`,
+          afterValue: `@${safeUpdated.username} · ${safeUpdated.role}`,
         },
       ]);
     }
